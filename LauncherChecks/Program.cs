@@ -10,7 +10,7 @@ using Redacted_Client;
 using CmlLib.Core.FileExtractors;
 using CmlLib.Core.VersionLoader;
 
-AppBuilder.Configure<App>().UseSkia().UseHeadless(new AvaloniaHeadlessPlatformOptions
+AppBuilder.Configure<App>().WithInterFont().UseSkia().UseHeadless(new AvaloniaHeadlessPlatformOptions
 {
     UseHeadlessDrawing = false
 }).SetupWithoutStarting();
@@ -257,9 +257,13 @@ if (RowAt(0).Status.Text != "0 online" || !RowAt(0).Remove.IsVisible)
     throw new Exception("Returning to the first server did not restore its actions and status.");
 serverRows.Items.Clear();
 Console.WriteLine("Large server list and off-screen status checks passed.");
-foreach (int width in new[] { 800, 1280, 1000 })
+var instances = Find<ListBox>("InstanceList");
+var play = Find<Button>("PlayButton");
+var playVersion = Find<TextBlock>("PlayVersion");
+foreach (var (width, height) in new[] { (800, 450), (800, 600), (1280, 720), (1000, 600) })
 {
     window.Width = width;
+    window.Height = height;
     Dispatcher.UIThread.RunJobs();
     window.UpdateLayout();
     var first = Find<Button>("WardrobeTab");
@@ -269,6 +273,19 @@ foreach (int width in new[] { 800, 1280, 1000 })
     if (Math.Abs((left + right) / 2 - window.ClientSize.Width / 2) > 1 ||
         right >= Find<Button>("LoginButton").TranslatePoint(default, window)!.Value.X)
         throw new Exception($"Navigation alignment failed at {width}.");
+    var avatar = Find<PlayerPreview>("Avatar");
+    var playCenter = play.TranslatePoint(new Rect(play.Bounds.Size).Center, window)!.Value;
+    var advancedButton = Find<Button>("AdvancedShortcut");
+    if (advancedButton.TranslatePoint(new Point(0, advancedButton.Bounds.Height), window)!.Value.Y >
+        Find<Button>("GitHubButton").TranslatePoint(default, window)!.Value.Y)
+        throw new Exception($"Quick settings clipped at {width}×{height}.");
+    window.MouseMove(default);
+    PreviewPage($"home-{width}x{height}");
+    window.MouseMove(playCenter);
+    if (!play.IsEffectivelyVisible || Math.Abs(playCenter.X - width / 2d) > 1 ||
+        play.TranslatePoint(default, window)!.Value.Y < avatar.TranslatePoint(new Point(0, avatar.Bounds.Height), window)!.Value.Y ||
+        !play.IsPointerOver)
+        throw new Exception($"Play must be reachable beneath the character at {width}.");
 }
 var sidebar = Find<Border>("ServerPanel");
 {
@@ -284,7 +301,7 @@ var editor = sidebar.Child;
 void PreviewPage(string name)
 {
     if (!args.Contains("--preview")) return;
-    using var page = new RenderTargetBitmap(new PixelSize(1000, 600));
+    using var page = new RenderTargetBitmap(PixelSize.FromSize(window.ClientSize, 1));
     page.Render(window);
     page.Save(Path.Combine(AppContext.BaseDirectory, name + ".png"), new PngBitmapEncoderOptions());
 }
@@ -292,7 +309,8 @@ ClickButton("ShopTab");
 var message = Find<TextBlock>("ShopMessage");
 var middle = message.TranslatePoint(new Rect(message.Bounds.Size).Center, window)!.Value;
 if (!message.IsEffectivelyVisible || message.Text != "Come back later" || !Find<Border>("ShopBar").IsEffectivelyVisible
-    || detailPage.Bounds != new Rect(14, 70, 972, 516) || Math.Abs(middle.X - 500) > 1 || Math.Abs(middle.Y - 328) > 1)
+    || Find<Border>("ShopPanel").TranslatePoint(default, window) != new Point(14, 70) ||
+    Find<Border>("ShopPanel").Bounds.Size != new Size(972, 516) || Math.Abs(middle.X - 500) > 1 || Math.Abs(middle.Y - 328) > 1)
     throw new Exception("Shop layout failed.");
 PreviewPage("shop");
 if (!Find<Button>("CloseWindow").IsEffectivelyVisible) throw new Exception("Missing Shop window controls.");
@@ -301,6 +319,12 @@ if (detailPage.IsVisible || sidebar.Child != editor) throw new Exception("Shop n
 ClickButton("WardrobeTab");
 if (message.IsEffectivelyVisible) throw new Exception("Shop message remained visible after leaving Shop.");
 var wardrobe = Find<WardrobeView>("Wardrobe");
+using (var clearing = SkiaSharp.SKBitmap.Decode(CaptureForest()))
+{
+    var moon = clearing.GetPixel(397, 91);
+    if (!forest.IsEffectivelyVisible || moon.Red < 220 || moon.Blue < 200)
+        throw new Exception("Wardrobe should frame the forest moon beside the player.");
+}
 var font = Find<PlayerNameTag>("PlayerName").GameFont;
 if (font != wardrobe.FindControl<PlayerNameTag>("TagName")!.GameFont)
     throw new Exception("Home and Wardrobe are using different fonts.");
@@ -308,10 +332,13 @@ if (font != null && (font.Get('i')?.Width >= font.Get('W')?.Width || font.Get('_
     throw new Exception("Incorrect game font metrics.");
 Console.WriteLine($"Nametag font: {font?.Source ?? "built-in fallback"}");
 if (!wardrobe.IsEffectivelyVisible || !Find<Border>("WardrobeBar").IsEffectivelyVisible ||
-    detailPage.Bounds != new Rect(14, 70, 972, 516)) throw new Exception("Wardrobe navigation failed.");
-var categories = wardrobe.FindControl<StackPanel>("Categories")!;
+    detailPage.Bounds != new Rect(0, 56, 1000, 544)) throw new Exception("Wardrobe navigation failed.");
+var categories = wardrobe.FindControl<Avalonia.Controls.Primitives.UniformGrid>("Categories")!;
+Button Category(string name) => categories.Children.OfType<Button>()
+    .Single(b => Avalonia.Automation.AutomationProperties.GetName(b) == name);
 var items = wardrobe.FindControl<ItemsControl>("Items")!;
-Button TileAt(int index) => items.ContainerFromIndex(index)!.GetVisualDescendants().OfType<Button>().Single();
+Button TileAt(int index) => items.ContainerFromIndex(index / WardrobeView.Columns)!.GetVisualDescendants()
+    .OfType<Button>().ElementAt(index % WardrobeView.Columns);
 var doll = wardrobe.FindControl<PlayerPreview>("Doll")!;
 var filter = wardrobe.FindControl<TextBox>("Filter")!;
 void Activate(Control button)
@@ -322,21 +349,73 @@ void Activate(Control button)
     Dispatcher.UIThread.RunJobs();
     window.UpdateLayout();
 }
-if (categories.Children.Count != 7 || items.ItemCount == 0) throw new Exception("Wardrobe missing categories or skin.");
-PreviewPage("skins");
+if (categories.Children.Count != 7 || wardrobe.ResultCount != 3) throw new Exception("Wardrobe missing categories or skin.");
 var equip = wardrobe.FindControl<Button>("EquipSkin")!;
 var home = Find<PlayerPreview>("Avatar");
-foreach (int index in new[] { 0, 1, 2, 4, 5 })
+var reset = wardrobe.FindControl<Button>("ResetButton")!;
+var turnLeft = wardrobe.FindControl<Button>("TurnLeft")!;
+var turnRight = wardrobe.FindControl<Button>("TurnRight")!;
+foreach (var (width, height) in new[] { (640, 450), (800, 450), (1280, 720), (1000, 600) })
 {
-    Activate(categories.Children[index]);
-    if (items.ItemCount != 0 || equip.IsEnabled || !equip.IsEffectivelyVisible)
-        throw new Exception($"Unexpected starter items or equip state for slot {index}");
+    window.Width = width;
+    window.Height = height;
+    Dispatcher.UIThread.RunJobs();
+    window.UpdateLayout();
+    window.MouseMove(default);
+    var feet = doll.TranslatePoint(new Point(doll.Bounds.Width / 2, doll.Bounds.Height * .95), wardrobe)!.Value;
+    if (Math.Abs(feet.X / wardrobe.Bounds.Width - .25) > .01 || Math.Abs(feet.Y / wardrobe.Bounds.Height - .76) > .02)
+        throw new Exception($"Character missed the platform at {width}.");
+    if (equip.TranslatePoint(new Point(equip.Bounds.Width, 0), window)!.Value.X >= reset.TranslatePoint(default, window)!.Value.X ||
+        Category("Nametags").TranslatePoint(new Point(0, Category("Nametags").Bounds.Height), window)!.Value.Y > height - 16)
+        throw new Exception($"Wardrobe controls clipped or overlapping at {width}.");
+    var gallery = wardrobe.FindControl<ScrollViewer>("ItemScroll")!;
+    if (gallery.Extent.Height > gallery.Viewport.Height)
+        throw new Exception($"Starter skins should fit without scrolling at {width}.");
+    PreviewPage(width == 1000 ? "skins" : $"skins-{width}");
+    var pose = doll.Model.Pixels.ToArray();
+    Activate(turnLeft);
+    if (pose.SequenceEqual(doll.Model.Pixels)) throw new Exception("Left rotation failed.");
+    Activate(turnRight);
+    if (!pose.SequenceEqual(doll.Model.Pixels)) throw new Exception("Right rotation failed.");
 }
-Activate(categories.Children[3]);
-if (items.ItemCount != 3) throw new Exception("Missing starter capes.");
+Activate(TileAt(1));
+if (doll.Model.Skin.SequenceEqual(home.Model.Skin) || !equip.IsEnabled) throw new Exception("Briar preview failed.");
+var briar = doll.Model.Skin;
+window.MouseMove(default);
+PreviewPage("briar");
+Activate(TileAt(2));
+if (doll.Model.Skin.SequenceEqual(home.Model.Skin) || doll.Model.Skin.SequenceEqual(briar))
+    throw new Exception("Solstice preview failed.");
+window.MouseMove(default);
+PreviewPage("solstice");
+Activate(equip);
+if (home.Equipped?.Name != "Solstice" || !home.Model.Skin.SequenceEqual(doll.Model.Skin))
+    throw new Exception("Starter skin did not equip.");
+Activate(TileAt(0));
+Activate(equip);
+if (!home.Model.Skin.SequenceEqual(SkinTexture.Fallback)) throw new Exception("Default skin did not restore.");
+Activate(reset);
+foreach (string category in new[] { "Waist", "Shoes", "Back", "Head", "Nametags" })
+{
+    Activate(Category(category));
+    if (wardrobe.ResultCount != 0 || equip.IsEnabled || !equip.IsEffectivelyVisible ||
+        !wardrobe.FindControl<StackPanel>("EmptyState")!.IsEffectivelyVisible || filter.IsEffectivelyVisible)
+        throw new Exception($"Unexpected starter items or equip state for slot {category}");
+}
+PreviewPage("wardrobe-empty");
+Activate(Category("Capes"));
+if (wardrobe.ResultCount != 3) throw new Exception("Missing starter capes.");
 var firstTile = TileAt(0);
 Activate(firstTile);
 if (TileAt(0) != firstTile) throw new Exception("Preview rebuilt the inventory.");
+var capePose = doll.Model.Pixels.ToArray();
+window.KeyPress(Key.Right, RawInputModifiers.None, PhysicalKey.ArrowRight, null);
+if (capePose.SequenceEqual(doll.Model.Pixels)) throw new Exception("Keyboard rotation failed.");
+Activate(reset);
+if (doll.Model.Cape != null || equip.IsEnabled) throw new Exception("Reset did not discard the preview.");
+Activate(TileAt(0));
+window.MouseMove(default);
+PreviewPage("wardrobe-preview");
 var mantle = doll.Model.Cape?.ToArray() ?? throw new Exception("Missing cape preview.");
 if (home.Model.Cape != null) throw new Exception("Preview leaked to Home.");
 Activate(equip);
@@ -347,15 +426,20 @@ Activate(TileAt(0));
 Activate(equip);
 PreviewPage("wardrobe");
 var glacier = TileAt(1).DataContext;
+filter.Text = "not in inventory";
+Dispatcher.UIThread.RunJobs();
+window.UpdateLayout();
+if (wardrobe.ResultCount != 0 || !filter.IsEffectivelyVisible || !wardrobe.FindControl<StackPanel>("EmptyState")!.IsEffectivelyVisible)
+    throw new Exception("No matches should leave the search field available.");
 filter.Text = "glacier";
 Dispatcher.UIThread.RunJobs();
 window.UpdateLayout();
-if (items.ItemCount != 1 || !ReferenceEquals(TileAt(0).DataContext, glacier)) throw new Exception("Cosmetic search failed.");
+if (wardrobe.ResultCount != 1 || !ReferenceEquals(TileAt(0).DataContext, glacier)) throw new Exception("Cosmetic search failed.");
 Activate(TileAt(0));
 if (doll.Model.Cape == null || doll.Model.Cape.SequenceEqual(mantle) ||
     home.Model.Cape == null || !home.Model.Cape.SequenceEqual(mantle))
     throw new Exception("Trying on another cape changed the saved outfit.");
-Activate(categories.Children[6]);
+Activate(Category("Skins"));
 if (!wardrobe.FindControl<Button>("ImportButton")!.IsEffectivelyVisible || equip.IsEnabled ||
     equip.Content as string != "Equipped") throw new Exception("Incorrect initial skin state.");
 var before = doll.Model.Pixels.ToArray();
@@ -369,9 +453,13 @@ var sample = EquippedSkin.Capture("Fixture", testSkin);
 var folder = wardrobe.FolderFor(null);
 Directory.CreateDirectory(folder);
 File.WriteAllBytes(Path.Combine(folder, "Fixture.png"), sample.Png);
-Activate(categories.Children[6]);
-Activate(TileAt(1));
-wardrobe.FindControl<CheckBox>("Slim")!.IsChecked = true;
+Activate(Category("Skins"));
+items.ScrollIntoView(1);
+Dispatcher.UIThread.RunJobs();
+window.UpdateLayout();
+Activate(TileAt(3));
+var slim = wardrobe.FindControl<CheckBox>("Slim")!;
+if (slim.IsChecked != true) Activate(slim);
 Activate(wardrobe.FindControl<Button>("EquipSkin")!);
 if (Find<PlayerPreview>("Avatar").Equipped?.Name != "Fixture" || !Find<PlayerPreview>("Avatar").Model.Slim)
     throw new Exception("Home did not update after equipping.");
@@ -380,9 +468,10 @@ if (equip.IsEnabled || equip.Content as string != "Equipped") throw new Exceptio
 var spareSkin = Path.Combine(folder, "Spare.png");
 File.WriteAllBytes(spareSkin, sample.Png);
 Activate(wardrobe.FindControl<Button>("TrashButton")!);
-if (items.ItemCount != 1) throw new Exception("Default or equipped skin could be removed.");
+if (wardrobe.ResultCount != 1) throw new Exception("Default or equipped skin could be removed.");
 Activate(TileAt(0));
 Activate(wardrobe.FindControl<Button>("ConfirmDelete")!);
+PreviewPage("wardrobe-delete");
 Activate(wardrobe.FindControl<Button>("CancelDelete")!);
 if (!File.Exists(spareSkin)) throw new Exception("Cancelling deletion removed a skin.");
 if (args.Contains("--preview")) PreviewPage("equip");
@@ -391,24 +480,30 @@ if (!ReferenceEquals(doll.Model.Pixels, home.Model.Pixels) || ReferenceEquals(do
 var lastSkin = EquippedSkin.Capture("Last", new PlayerModel());
 for (int i = 0; i < 80; i++)
     File.WriteAllBytes(Path.Combine(folder, $"Test{i:00}.png"), i == 79 ? lastSkin.Png : sample.Png);
-Activate(categories.Children[6]);
-if (items.ItemCount != 83 || items.GetRealizedContainers().Count() >= 20)
+Activate(Category("Skins"));
+if (wardrobe.ResultCount != 85 || items.GetRealizedContainers().Count() * WardrobeView.Columns >= 20)
     throw new Exception("Off-screen wardrobe items consumed controls.");
-items.ScrollIntoView(82);
+items.ScrollIntoView(84 / WardrobeView.Columns);
 Dispatcher.UIThread.RunJobs();
 window.UpdateLayout();
-Activate(TileAt(82));
+Activate(TileAt(84));
 if (!doll.Model.Skin.SequenceEqual(SkinTexture.Fallback) || !home.Model.Skin.SequenceEqual(testSkin.Skin))
     throw new Exception("A recycled button previewed the wrong skin or changed Home.");
 filter.Text = "Test03";
 Dispatcher.UIThread.RunJobs();
 window.UpdateLayout();
-if (items.ItemCount != 1) throw new Exception("Filtering a scrolled wardrobe failed.");
+if (wardrobe.ResultCount != 1) throw new Exception("Filtering a scrolled wardrobe failed.");
 Activate(TileAt(0));
 if (!doll.Model.Skin.SequenceEqual(testSkin.Skin)) throw new Exception("Filtered preview did not update.");
 Console.WriteLine("Large wardrobe, scrolling, filtering and shared render buffers passed.");
 ClickButton("HomeTab");
-if (items.ItemCount != 0) throw new Exception("Closing the wardrobe retained the inventory.");
+if (wardrobe.ResultCount != 0 || items.ItemCount != 0)
+    throw new Exception("Closing the wardrobe retained the inventory.");
+using (var homeForest = SkiaSharp.SKBitmap.Decode(CaptureForest()))
+{
+    if (homeForest.GetPixel(712, 91).Red < 220 || homeForest.GetPixel(397, 91).Red >= 220)
+        throw new Exception("Home did not restore its forest after closing Wardrobe.");
+}
 Console.WriteLine("Wardrobe navigation, previews, local filtering and deletion cancellation passed.");
 if (detailPage.IsVisible || sidebar.Child != editor) throw new Exception("Wardrobe lost the Home editor.");
 if (Find<Button>("SettingsButton").Content is not PathIcon { IsEffectivelyVisible: true })
@@ -462,16 +557,32 @@ ClickButton("SaveSettingsButton");
 if (Find<Grid>("SettingsOverlay").IsVisible)
     throw new Exception($"Settings did not save. {Find<TextBlock>("SettingsError").Text}");
 if (!window.Animating) throw new Exception("Closing Settings should resume animations.");
-var instanceButtons = Find<StackPanel>("InstanceList").Children;
-if (instanceButtons.Count != 2 || !Find<Button>("GitHubButton").IsEffectivelyVisible)
+ClickButton("WardrobeTab");
+if (Category("Skins").BorderBrush is not Avalonia.Media.ISolidColorBrush selected || selected.Color != chosenAccent)
+    throw new Exception("Wardrobe did not use the saved accent.");
+filter.Text = "Briar";
+Dispatcher.UIThread.RunJobs();
+window.UpdateLayout();
+Activate(TileAt(0));
+window.MouseMove(default);
+PreviewPage("wardrobe-blue");
+ClickButton("HomeTab");
+if (instances.ItemCount != GameRelease.Choices.Length || instances.SelectedIndex != 0 ||
+    playVersion.Text != GameRelease.Choices[0].Id || !Find<Button>("GitHubButton").IsEffectivelyVisible)
     throw new Exception("Missing sidebar controls.");
-foreach (var row in instanceButtons.Cast<Grid>())
+foreach (var row in instances.GetRealizedContainers())
 {
-    if (row.Children.Count != 2 || row.Children[1] is not Button { Content: PathIcon } ||
-        !row.GetVisualDescendants().OfType<Image>().Any(image => image.Source != null))
-        throw new Exception("Missing instance artwork or launch button.");
+    if (row.GetVisualDescendants().OfType<Image>().Count(image => image.Source != null) != 2)
+        throw new Exception("Missing instance icon or landscape.");
 }
-Activate(((Grid)instanceButtons[1]).Children[0]);
+Activate(instances.ContainerFromIndex(1)!);
+if (instances.SelectedIndex != 1 || playVersion.Text != GameRelease.Choices[1].Id ||
+    !play.IsEffectivelyVisible || Find<Border>("InstallPanel").IsVisible)
+    throw new Exception("Selecting an instance should update Play without starting a launch.");
+window.KeyPress(Key.Up, RawInputModifiers.None, PhysicalKey.ArrowUp, null);
+if (instances.SelectedIndex != 0 || playVersion.Text != GameRelease.Choices[0].Id)
+    throw new Exception("Keyboard selection did not update Play.");
+window.KeyPress(Key.Down, RawInputModifiers.None, PhysicalKey.ArrowDown, null);
 ClickButton("JavaShortcut");
 if (runtimeTarget.SelectedIndex != 1 || Find<TextBlock>("JavaSummary").Text != "25")
     throw new Exception("Instance selection did not update Java settings.");
@@ -524,8 +635,6 @@ if (args.Contains("--preview"))
     preview.Render(window);
     preview.Save(Path.Combine(AppContext.BaseDirectory, "preview.png"), new PngBitmapEncoderOptions());
 }
-if (window.FindControl<Button>("PlayButton") != null || window.FindControl<StackPanel>("VersionSelector") != null)
-    throw new Exception("Unexpected Home launch controls.");
 var tag = Find<PlayerNameTag>("PlayerName");
 var center = home.TranslatePoint(new Rect(home.Bounds.Size).Center, window)!.Value;
 if (!home.Idle || home.Focusable || home.IsHitTestVisible || Math.Abs(center.X - window.ClientSize.Width / 2) > 1 ||
@@ -541,11 +650,12 @@ void Call(string method, params object[] args) =>
 Call("SetBusy", true);
 Call("ShowProgress", "Installing example.jar", 42.8);
 window.UpdateLayout();
-if (!Find<Border>("InstallPanel").IsVisible || Find<TextBlock>("InstallPercent").Text != "42%"
+if (instances.IsEnabled || play.IsVisible || !Find<Border>("InstallPanel").IsVisible || Find<TextBlock>("InstallPercent").Text != "42%"
     || Find<ProgressBar>("InstallBar").Value != 42.8 || Find<TextBlock>("InstallItem").Text != "Installing example.jar")
     throw new Exception("Incorrect progress display");
 Call("SetBusy", false);
-if (Find<Border>("InstallPanel").IsVisible) throw new Exception("Progress remained visible");
+if (Find<Border>("InstallPanel").IsVisible || !play.IsVisible || !instances.IsEnabled)
+    throw new Exception("Launch controls did not recover after progress ended.");
 if (window.WindowDecorations != WindowDecorations.BorderOnly) throw new Exception("Native caption still enabled.");
 ClickButton("MaximizeWindow");
 if (window.WindowState != WindowState.FullScreen) throw new Exception("Fullscreen failed.");
@@ -580,7 +690,8 @@ Console.WriteLine("Animation lifecycle, performance preferences, Cancel and Esca
 window.Close();
 Console.WriteLine("Custom window controls passed.");
 var reopened = new MainWindow(skinRoot.FullName);
-if (reopened.FindControl<TextBlock>("JavaSummary")!.Text != "25")
+if (reopened.FindControl<TextBlock>("JavaSummary")!.Text != "25" ||
+    reopened.FindControl<TextBlock>("PlayVersion")!.Text != GameRelease.Choices[1].Id)
     throw new Exception("Selected instance did not persist.");
 if (!reopened.CloseToTray) throw new Exception("Saved tray preference did not persist.");
 reopened.Show();

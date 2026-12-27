@@ -1,20 +1,29 @@
-using Avalonia.Controls;
-using Avalonia.Media;
+using System;
 using Avalonia.Media.Imaging;
+using Avalonia.Platform;
 using SkiaSharp;
 
 namespace Redacted_Client;
+
+internal sealed record InstanceOption(GameRelease Release, Bitmap Icon, Bitmap Landscape)
+{
+    public string Label => $"Minecraft {Release.Id}, Java {Release.Java}";
+}
 
 internal static class InstanceIcons
 {
     private static readonly Bitmap Swords = CreateBitmap(true);
     private static readonly Bitmap Ice = CreateBitmap(false);
+    private static readonly Bitmap Sunset = LoadLandscape("sunset");
+    private static readonly Bitmap Frost = LoadLandscape("frost");
 
-    internal static Image For(GameRelease release)
+    internal static InstanceOption For(GameRelease release) => release.Id == "1.8"
+        ? new(release, Swords, Sunset) : new(release, Ice, Frost);
+
+    private static Bitmap LoadLandscape(string name)
     {
-        var image = new Image { Width = 24, Height = 24, Source = release.Id == "1.8" ? Swords : Ice };
-        RenderOptions.SetBitmapInterpolationMode(image, BitmapInterpolationMode.None);
-        return image;
+        using var stream = AssetLoader.Open(new Uri($"avares://Redacted Client/Assets/{name}.png"));
+        return new Bitmap(stream);
     }
 
     private static Bitmap CreateBitmap(bool swords)

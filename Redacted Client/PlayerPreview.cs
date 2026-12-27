@@ -169,8 +169,13 @@ public sealed class PlayerPreview : Control
     {
         base.OnKeyDown(e);
         if (e.Key is not (Key.Left or Key.Right)) return;
-        _angle += e.Key == Key.Left ? -Math.PI / 12 : Math.PI / 12;
-        Redraw();
+        Rotate(e.Key == Key.Left ? -15 : 15);
         e.Handled = true;
+    }
+
+    internal void Rotate(int degrees)
+    {
+        _angle += degrees * Math.PI / 180;
+        Redraw();
     }
 }

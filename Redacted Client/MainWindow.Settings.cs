@@ -44,7 +44,7 @@ public partial class MainWindow
 
     private void UpdateQuickSettings()
     {
-        JavaSummary.Text = GameRelease.Choices[_selected].Java.ToString();
+        JavaSummary.Text = SelectedRelease.Java.ToString();
         RamSummary.Text = $"{_settings.RamMb / 1024d:0.#} GB";
         GpuSummary.Text = _settings.PreferDiscreteGpu ? "Discrete" : "Power save";
     }
@@ -53,7 +53,7 @@ public partial class MainWindow
     {
         _javaDraft = new(_settings.JavaPaths);
         PreviewAccent(_settings.AccentName);
-        JavaTarget.SelectedIndex = _selected;
+        JavaTarget.SelectedIndex = InstanceList.SelectedIndex;
         GpuSetting.IsChecked = _settings.PreferDiscreteGpu;
         PauseNewsSetting.IsChecked = _settings.PauseNews;
         ReduceMotionSetting.IsChecked = _settings.ReduceMotion;

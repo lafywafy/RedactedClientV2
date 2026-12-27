@@ -13,9 +13,9 @@
     <Grid RowDefinitions="56,*" Background="Transparent" ClipToBounds="True" IsEnabled="{Binding !#SettingsOverlay.IsVisible}"
           KeyDown="OnPageKey" PointerEntered="UpdateGlow" PointerMoved="UpdateGlow" PointerExited="HideGlow">
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="*" MaxWidth="240"/>
+            <ColumnDefinition Width="*" MinWidth="182" MaxWidth="240"/>
             <ColumnDefinition Width="3*"/>
-            <ColumnDefinition Width="*" MaxWidth="240"/>
+            <ColumnDefinition Width="*" MinWidth="182" MaxWidth="240"/>
         </Grid.ColumnDefinitions>
         <local:DuskForest x:Name="ForestBackdrop" Grid.Row="1" Grid.ColumnSpan="3" IsHitTestVisible="False"
                           ClipToBounds="True"/>
@@ -122,64 +122,167 @@
                 </Grid>
             </Grid>
         </Border>
-        <Border x:Name="LeftSidebar" Grid.Row="1" Margin="16,16,0,16"
-                Background="#CE080F11" BorderBrush="#343438" BorderThickness="1"
-                Padding="10,14,10,8" IsVisible="{Binding !#DetailPage.IsVisible}">
+        <Border x:Name="LeftSidebar" Grid.Row="1" Margin="16,16,0,16" Container.Sizing="Height"
+                Background="#DE090D12" BorderBrush="#343438" BorderThickness="1"
+                Padding="10,14,10,6" IsVisible="{Binding !#DetailPage.IsVisible}">
             <Grid RowDefinitions="*,Auto">
                 <Grid.Styles>
                     <Style Selector="Button">
                         <Setter Property="HorizontalAlignment" Value="Stretch"/>
                         <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                        <Setter Property="VerticalContentAlignment" Value="Center"/>
                         <Setter Property="Background" Value="Transparent"/>
                         <Setter Property="BorderThickness" Value="0"/>
-                        <Setter Property="Padding" Value="6,8"/>
+                        <Setter Property="Padding" Value="5,0"/>
+                        <Setter Property="Height" Value="38"/>
                         <Setter Property="FontSize" Value="13"/>
+                        <Setter Property="Cursor" Value="Hand"/>
                     </Style>
+                    <Style Selector="Button PathIcon">
+                        <Setter Property="Width" Value="15"/>
+                        <Setter Property="Height" Value="15"/>
+                        <Setter Property="Foreground" Value="#B4BBC7"/>
+                    </Style>
+                    <Style Selector="Button TextBlock">
+                        <Setter Property="VerticalAlignment" Value="Center"/>
+                    </Style>
+                    <Style Selector="TextBlock.value">
+                        <Setter Property="Foreground" Value="#C0C4CF"/>
+                        <Setter Property="FontSize" Value="12"/>
+                        <Setter Property="HorizontalAlignment" Value="Right"/>
+                    </Style>
+                    <Style Selector="Border.divider">
+                        <Setter Property="Margin" Value="4,20,4,16"/>
+                    </Style>
+                    <ContainerQuery Query="max-height:480">
+                        <Style Selector="Button">
+                            <Setter Property="Height" Value="27"/>
+                        </Style>
+                        <Style Selector="Panel.instance">
+                            <Setter Property="MaxHeight" Value="54"/>
+                        </Style>
+                        <Style Selector="Border.divider">
+                            <Setter Property="Margin" Value="4,9,4,7"/>
+                        </Style>
+                    </ContainerQuery>
                 </Grid.Styles>
                 <ScrollViewer HorizontalScrollBarVisibility="Disabled">
                     <StackPanel>
-                        <TextBlock Text="Instances" FontSize="17" FontWeight="SemiBold" Margin="4,0,0,12"/>
-                        <StackPanel x:Name="InstanceList" Spacing="6"/>
-                        <Border Height="1" Background="#343438" Margin="4,18,4,14"/>
-                        <TextBlock Text="Quick settings" Foreground="#A9A9B2" FontWeight="SemiBold" FontSize="12" Margin="5,0,0,6"/>
+                        <TextBlock Text="Instances" FontSize="17" FontWeight="SemiBold" Margin="4,0,0,14"/>
+                        <ListBox x:Name="InstanceList" SelectionMode="AlwaysSelected" Background="Transparent"
+                                 Padding="0" BorderThickness="0" AutomationProperties.Name="Minecraft instance"
+                                 ScrollViewer.VerticalScrollBarVisibility="Disabled">
+                            <ListBox.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <StackPanel Spacing="8"/>
+                                </ItemsPanelTemplate>
+                            </ListBox.ItemsPanel>
+                            <ListBox.Styles>
+                                <Style Selector="ListBoxItem" x:DataType="local:InstanceOption">
+                                    <Setter Property="Cursor" Value="Hand"/>
+                                    <Setter Property="AutomationProperties.Name" Value="{CompiledBinding Label}"/>
+                                    <Setter Property="ToolTip.Tip" Value="{CompiledBinding Release.Id, StringFormat='Select Minecraft {0} for Play and server joins'}"/>
+                                    <Setter Property="Template">
+                                        <ControlTemplate>
+                                            <Panel ClipToBounds="True">
+                                                <ContentPresenter Content="{TemplateBinding Content}"
+                                                                  ContentTemplate="{TemplateBinding ContentTemplate}"/>
+                                                <Border x:Name="Frame" BorderBrush="#40FFFFFF" BorderThickness="1"/>
+                                                <Border x:Name="Check" Width="18" Height="18" IsVisible="False"
+                                                        Background="{DynamicResource AccentMain}"
+                                                        HorizontalAlignment="Right" VerticalAlignment="Top">
+                                                    <PathIcon Width="11" Height="9" Foreground="#0B0B12"
+                                                              Data="M0 5L2 3L5 6L11 0L13 2L5 10Z"/>
+                                                </Border>
+                                            </Panel>
+                                        </ControlTemplate>
+                                    </Setter>
+                                </Style>
+                                <Style Selector="ListBoxItem:pointerover /template/ Border#Frame">
+                                    <Setter Property="Background" Value="#14FFFFFF"/>
+                                    <Setter Property="BorderBrush" Value="#AAFFFFFF"/>
+                                </Style>
+                                <Style Selector="ListBoxItem:selected /template/ Border#Frame">
+                                    <Setter Property="BorderBrush" Value="{DynamicResource AccentMain}"/>
+                                    <Setter Property="BorderThickness" Value="2"/>
+                                </Style>
+                                <Style Selector="ListBoxItem:selected /template/ Border#Check">
+                                    <Setter Property="IsVisible" Value="True"/>
+                                </Style>
+                            </ListBox.Styles>
+                            <ListBox.ItemTemplate>
+                                <DataTemplate x:DataType="local:InstanceOption">
+                                    <Panel Classes="instance" Height="72" ClipToBounds="True" Background="#14161E"
+                                           RenderOptions.BitmapInterpolationMode="None">
+                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                            <Image Source="{CompiledBinding Landscape}" Stretch="Uniform"/>
+                                        </StackPanel>
+                                        <Border>
+                                            <Border.Background>
+                                                <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,0%">
+                                                    <GradientStop Offset="0" Color="#F514161E"/>
+                                                    <GradientStop Offset="0.56" Color="#E614161E"/>
+                                                    <GradientStop Offset="0.83" Color="#0014161E"/>
+                                                </LinearGradientBrush>
+                                            </Border.Background>
+                                        </Border>
+                                        <StackPanel Orientation="Horizontal" Spacing="9" Margin="10,0" VerticalAlignment="Center">
+                                            <Image Source="{CompiledBinding Icon}" Width="32" Height="32"/>
+                                            <StackPanel VerticalAlignment="Center">
+                                                <TextBlock Text="{CompiledBinding Release.Id}" Foreground="White" FontSize="18" FontWeight="Bold"/>
+                                                <TextBlock Text="{CompiledBinding Release.Java, StringFormat='Java {0}'}"
+                                                           FontSize="12" Foreground="#DBDEE7"/>
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Panel>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                        <Border Classes="divider" Height="1" Background="#343438"/>
+                        <TextBlock Text="Quick settings" Foreground="#AAAFBC" FontWeight="SemiBold" FontSize="13" Margin="5,0,0,6"/>
                         <Button x:Name="JavaShortcut" Click="OpenSettings">
-                            <Grid ColumnDefinitions="*,Auto">
-                                <TextBlock Text="Java"/>
-                                <TextBlock Grid.Column="1" x:Name="JavaSummary" Foreground="#B6B6BE"/>
+                            <Grid ColumnDefinitions="24,Auto,*">
+                                <PathIcon Data="M1 7H17V9H21V16H17V17L14 20H4L1 17ZM3 9V16L5 18H13L15 16V9ZM17 11V14H19V11ZM5 1H7V5H5ZM10 0H12V5H10Z"/>
+                                <TextBlock Grid.Column="1" Text="Java"/>
+                                <TextBlock Grid.Column="2" x:Name="JavaSummary" Classes="value"/>
                             </Grid>
                         </Button>
                         <Button x:Name="RamShortcut" Click="OpenSettings">
-                            <Grid ColumnDefinitions="*,Auto">
-                                <TextBlock Text="RAM"/>
-                                <TextBlock Grid.Column="1" x:Name="RamSummary" Foreground="#B6B6BE"/>
+                            <Grid ColumnDefinitions="24,Auto,*">
+                                <PathIcon Data="M0 0H24V14H0ZM2 2V12H22V2ZM5 4H8V10H5ZM11 4H14V10H11ZM17 4H20V10H17ZM3 15H10V17H3ZM12 15H21V17H12Z"/>
+                                <TextBlock Grid.Column="1" Text="RAM"/>
+                                <TextBlock Grid.Column="2" x:Name="RamSummary" Classes="value"/>
                             </Grid>
                         </Button>
                         <Button x:Name="GpuShortcut" Click="OpenSettings" ToolTip.Tip="Prefer discrete GPU">
-                            <Grid ColumnDefinitions="*,Auto">
-                                <TextBlock Text="GPU"/>
-                                <TextBlock Grid.Column="1" x:Name="GpuSummary" Foreground="#B6B6BE"/>
+                            <Grid ColumnDefinitions="24,Auto,*">
+                                <PathIcon Data="M0 0H22V15H12V18H17V20H5V18H10V15H0ZM2 2V13H20V2Z"/>
+                                <TextBlock Grid.Column="1" Text="GPU"/>
+                                <TextBlock Grid.Column="2" x:Name="GpuSummary" Classes="value"/>
                             </Grid>
                         </Button>
                         <Button x:Name="AdvancedShortcut" Click="OpenSettings">
-                            <Grid ColumnDefinitions="*,Auto">
-                                <TextBlock Text="Advanced"/>
-                                <PathIcon Grid.Column="1" Width="5" Height="9" Data="M0 1L1 0L6 5L1 10L0 9L4 5Z"/>
+                            <Grid ColumnDefinitions="24,*,Auto">
+                                <PathIcon Data="M0 4H4V1H10V4H20V6H10V9H4V6H0ZM0 14H11V11H17V14H20V16H17V19H11V16H0Z"/>
+                                <TextBlock Grid.Column="1" Text="Advanced"/>
+                                <PathIcon Grid.Column="2" Width="5" Height="9" Data="M0 1L1 0L6 5L1 10L0 9L4 5Z"/>
                             </Grid>
                         </Button>
                     </StackPanel>
                 </ScrollViewer>
                 <Border Grid.Row="1" BorderBrush="#343438" BorderThickness="0,1,0,0" Padding="0,6,0,0">
                     <Button x:Name="GitHubButton" Click="OpenGitHub" ToolTip.Tip="Open Redacted Client on GitHub"
-                            HorizontalContentAlignment="Center" AutomationProperties.Name="Redacted Client on GitHub">
-                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            AutomationProperties.Name="Redacted Client on GitHub">
+                        <Grid ColumnDefinitions="24,*,Auto">
                             <PathIcon Width="17" Height="17" Data="M12 .3a12 12 0 0 0-3.79 23.39c.6.11.82-.26.82-.58v-2.23c-3.34.73-4.04-1.42-4.04-1.42-.55-1.39-1.34-1.76-1.34-1.76-1.09-.75.08-.73.08-.73 1.21.08 1.84 1.24 1.84 1.24 1.07 1.83 2.81 1.3 3.5.99.11-.78.42-1.3.76-1.6-2.66-.3-5.46-1.33-5.46-5.93 0-1.31.47-2.38 1.24-3.22-.12-.3-.54-1.52.12-3.18 0 0 1.01-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.29-1.55 3.3-1.23 3.3-1.23.66 1.66.24 2.88.12 3.18.77.84 1.24 1.91 1.24 3.22 0 4.61-2.8 5.62-5.48 5.92.43.37.82 1.1.82 2.22v3.3c0 .32.22.7.83.58A12 12 0 0 0 12 .3Z"/>
-                            <TextBlock Text="GitHub"/>
-                        </StackPanel>
+                            <TextBlock Grid.Column="1" Text="GitHub"/>
+                            <PathIcon Grid.Column="2" Width="11" Height="11" Data="M2 0H12V10H10V3.5L1.5 12L0 10.5L8.5 2H2Z"/>
+                        </Grid>
                     </Button>
                 </Border>
             </Grid>
         </Border>
-        <Grid Grid.Row="1" Grid.Column="1" Margin="28,30,28,26" MaxHeight="540"
+        <Grid Grid.Row="1" Grid.Column="1" Margin="20,20,20,24" MaxHeight="540"
               VerticalAlignment="Center" RowDefinitions="*,Auto"
               IsVisible="{Binding !#DetailPage.IsVisible}">
             <Viewbox StretchDirection="DownOnly" VerticalAlignment="Center">
@@ -203,7 +306,33 @@
                 <StackPanel Width="360">
                     <TextBlock x:Name="LaunchStatus" MaxHeight="68" TextAlignment="Center"
                                TextWrapping="Wrap" FontSize="13" Foreground="#C5C5CE"/>
-                    <StackPanel x:Name="LaunchProgress" VerticalAlignment="Bottom" Margin="0,0,0,10" HorizontalAlignment="Center" Spacing="8">
+                    <Button x:Name="PlayButton" Click="PlaySelected" Width="224" Height="56" Margin="0,10,0,0"
+                            HorizontalAlignment="Center" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
+                            Background="{DynamicResource AccentSave}" BorderThickness="0" Padding="0" Foreground="{DynamicResource PlayForeground}"
+                            Cursor="Hand" IsVisible="{Binding !#InstallPanel.IsVisible}">
+                        <Button.Styles>
+                            <Style Selector="Button:pointerover /template/ ContentPresenter">
+                                <Setter Property="Background" Value="{DynamicResource AccentMain}"/>
+                            </Style>
+                            <Style Selector="Button:pressed /template/ ContentPresenter">
+                                <Setter Property="Background" Value="{DynamicResource AccentButton}"/>
+                            </Style>
+                        </Button.Styles>
+                        <Border BorderThickness="0,0,0,5" BorderBrush="#65000000">
+                            <Grid ColumnDefinitions="*,72" Background="#20000000">
+                                <Border Grid.ColumnSpan="2" BorderThickness="2,2,2,0" BorderBrush="#35FFFFFF"/>
+                                <StackPanel Orientation="Horizontal" Spacing="12" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <PathIcon Width="15" Height="17" Data="M0 0L15 8.5L0 17Z"/>
+                                    <TextBlock Text="PLAY" LetterSpacing="1.5" FontSize="20" FontWeight="Bold"/>
+                                </StackPanel>
+                                <Border Grid.Column="1" BorderThickness="1,0,0,0" BorderBrush="#60FFFFFF" Margin="0,13">
+                                    <TextBlock x:Name="PlayVersion" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                               FontWeight="SemiBold" FontSize="15"/>
+                                </Border>
+                            </Grid>
+                        </Border>
+                    </Button>
+                    <StackPanel x:Name="LaunchProgress" VerticalAlignment="Bottom" HorizontalAlignment="Center" Spacing="8">
                         <Border x:Name="InstallPanel" IsVisible="False" Height="64" Width="320"
                                 BorderThickness="1" BorderBrush="#483237" Background="#19191E" Padding="12,5">
                             <Grid RowDefinitions="*,8" ColumnDefinitions="*,Auto,Auto" Margin="0,0,0,5">
@@ -221,7 +350,7 @@
                     </StackPanel>
                 </StackPanel>
             </Viewbox>
-            <Viewbox Grid.RowSpan="2" StretchDirection="DownOnly">
+            <Viewbox Grid.RowSpan="2" StretchDirection="DownOnly" IsVisible="{Binding #RuntimePanel.IsVisible}">
                 <Grid Width="360" Height="248" Background="{x:Null}">
                     <Border x:Name="RuntimePanel" IsVisible="False" Background="#141416"
                             BorderThickness="1" BorderBrush="#343438" Padding="16">
@@ -301,15 +430,16 @@
                 </Grid>
             </Border>
         </Grid>
-        <Border x:Name="DetailPage" Grid.Row="1" Grid.ColumnSpan="3" Margin="14"
-                Background="#99141416" BorderBrush="#343438" BorderThickness="1"
-                IsVisible="False">
-            <Grid>
-                <TextBlock x:Name="ShopMessage" IsVisible="False"
-                           Text="Come back later" FontSize="26" FontWeight="SemiBold"
-                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
+        <Border x:Name="DetailPage" Grid.Row="1" Grid.ColumnSpan="3" IsVisible="False">
+            <Panel>
+                <Border x:Name="ShopPanel" Margin="14" Background="#99141416" BorderBrush="#343438" BorderThickness="1"
+                        IsVisible="{Binding #ShopMessage.IsVisible}">
+                    <TextBlock x:Name="ShopMessage" IsVisible="False"
+                               Text="Come back later" FontSize="26" FontWeight="SemiBold"
+                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Border>
                 <local:WardrobeView x:Name="Wardrobe" IsVisible="False"/>
-            </Grid>
+            </Panel>
         </Border>
         <Grid Grid.Row="1" Grid.Column="1" VerticalAlignment="Top">
         <Border Margin="12" Padding="14"

@@ -3,10 +3,7 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Controls;
-using Avalonia.Input;
 using Avalonia.Interactivity;
-using Avalonia.Layout;
-using Avalonia.Media;
 using Avalonia.Threading;
 using CmlLib.Core;
 using CmlLib.Core.Auth;
@@ -19,7 +16,7 @@ public partial class MainWindow
     private static readonly string GameRoot = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Redacted Client");
     private string _selectionFile = "";
-    private int _selected;
+    private GameRelease SelectedRelease => GameRelease.Choices[InstanceList.SelectedIndex];
     private CancellationTokenSource? _launch;
     private readonly GameGpuPreference _gameGpu = new();
     private TaskCompletionSource<bool>? _javaChoice;
@@ -75,70 +72,30 @@ public partial class MainWindow
     private void InitializePlay(string? testRoot)
     {
         _selectionFile = Path.Combine(testRoot ?? GameRoot, "selected-version.txt");
+        int selected = 0;
         try
         {
             if (File.Exists(_selectionFile))
             {
                 string saved = File.ReadAllText(_selectionFile).Trim();
-                _selected = Math.Max(0, Array.FindIndex(GameRelease.Choices, v => v.Id == saved));
+                selected = Math.Max(0, Array.FindIndex(GameRelease.Choices, v => v.Id == saved));
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-        foreach (var release in GameRelease.Choices)
-        {
-            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,32") };
-            var button = new Button
-            {
-                Content = new StackPanel
-                {
-                    Orientation = Orientation.Horizontal, Spacing = 7,
-                    Children =
-                    {
-                        InstanceIcons.For(release),
-                        new TextBlock { Text = release.Id, VerticalAlignment = VerticalAlignment.Center,
-                            FontSize = 14, FontWeight = FontWeight.SemiBold }
-                    }
-                },
-                Padding = new Avalonia.Thickness(6, 9), BorderThickness = new Avalonia.Thickness(3, 0, 0, 0)
-            };
-            ToolTip.SetTip(button, $"Select Minecraft {release.Id} for server joins");
-            button.Click += (_, _) => SelectInstance(release);
-            var play = new Button
-            {
-                Content = new PathIcon { Width = 11, Height = 13, Data = Geometry.Parse("M0 0 L11 6.5 L0 13 Z") },
-                HorizontalContentAlignment = HorizontalAlignment.Center,
-                VerticalContentAlignment = VerticalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Stretch,
-                Padding = new Avalonia.Thickness(0), Foreground = Brushes.White
-            };
-            string label = $"Play Minecraft {release.Id}";
-            ToolTip.SetTip(play, label);
-            Avalonia.Automation.AutomationProperties.SetName(play, label);
-            play.Click += async (_, _) =>
-            {
-                if (_launch != null || _pending != null) return;
-                SelectInstance(release);
-                await LaunchAsync(null);
-            };
-            Grid.SetColumn(play, 1);
-            row.Children.Add(button);
-            row.Children.Add(play);
-            InstanceList.Children.Add(row);
-        }
-        RefreshInstances();
+        InstanceList.ItemsSource = Array.ConvertAll(GameRelease.Choices, InstanceIcons.For);
+        InstanceList.SelectedIndex = selected;
+        RefreshInstance();
+        InstanceList.SelectionChanged += (_, _) => SaveInstance();
     }
 
-    private void SelectInstance(GameRelease release)
+    private void SaveInstance()
     {
-        int index = Array.IndexOf(GameRelease.Choices, release);
-        if (_launch != null || _selected == index) return;
-        _selected = index;
-        RefreshInstances();
+        RefreshInstance();
         LaunchStatus.Text = "";
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(_selectionFile)!);
-            File.WriteAllText(_selectionFile, release.Id);
+            File.WriteAllText(_selectionFile, SelectedRelease.Id);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -146,20 +103,15 @@ public partial class MainWindow
         }
     }
 
-    private void RefreshInstances()
+    private void RefreshInstance()
     {
-        for (int i = 0; i < InstanceList.Children.Count; i++)
-        {
-            var row = (Grid)InstanceList.Children[i];
-            var button = (Button)row.Children[0];
-            button.BorderBrush = i == _selected ? Accent.BrushFor("#FF353D") : Brushes.Transparent;
-            row.Background = i == _selected ? Accent.BrushFor("#452127") : Brush.Parse("#232327");
-            Avalonia.Automation.AutomationProperties.SetName(button,
-                $"Minecraft {GameRelease.Choices[i].Id}" + (i == _selected ? ", selected" : ""));
-        }
+        PlayVersion.Text = SelectedRelease.Id;
+        Avalonia.Automation.AutomationProperties.SetName(PlayButton, $"Play Minecraft {SelectedRelease.Id}");
         UpdateNameTags();
         UpdateQuickSettings();
     }
+
+    private async void PlaySelected(object? sender, RoutedEventArgs e) => await LaunchAsync(null);
 
     private void OpenGitHub(object? sender, RoutedEventArgs e) =>
         OpenProjectPage(sender == AllReleases ? "/releases" : "");
@@ -180,10 +132,10 @@ public partial class MainWindow
     {
         // Show the built-in glyphs immediately. Reading a game JAR can index thousands of entries.
         int request = ++_fontRequest;
-        string version = GameRelease.Choices[_selected].Id;
+        string version = SelectedRelease.Id;
         var font = await Task.Run(() => GameFont.Load(GameRoot, version));
         if (request == _fontRequest)
-            PlayerName.GameFont = Wardrobe.TagName.GameFont = font;
+            PlayerName.GameFont = Wardrobe.TagName.GameFont = Wardrobe.Heading.GameFont = font;
     }
 
     private void UseJava(object? sender, RoutedEventArgs e) => _javaChoice?.TrySetResult(true);
@@ -198,7 +150,7 @@ public partial class MainWindow
     private async Task LaunchAsync(JavaServer? server)
     {
         if (_launch != null || _pending != null) return;
-        var release = GameRelease.Choices[_selected];
+        var release = SelectedRelease;
         var settings = _settings;
         LaunchStatus.Text = "";
         LoginNotice.IsVisible = false;

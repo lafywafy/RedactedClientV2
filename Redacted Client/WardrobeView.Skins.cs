@@ -18,7 +18,6 @@ public partial class WardrobeView
         _marked.Clear();
         _removing = _confirming = false;
         DeleteActions.IsVisible = false;
-        SkinActions.IsVisible = TrashButton.IsVisible = true;
         Filter.IsEnabled = Items.IsEnabled = true;
         ItemScroll.Offset = default;
     }
@@ -35,13 +34,15 @@ public partial class WardrobeView
         using (var file = new FileStream(target, FileMode.CreateNew, FileAccess.Write)) file.Write(bytes);
         SelectSlot(Slot.Skin);
         TryOn(new(Path.GetFileNameWithoutExtension(target), "Imported", "#B798F4", File: target), pixels);
+        RevealSelection();
     }
 
     private void StartRemoval(object? sender, RoutedEventArgs e)
     {
         Reset();
         _removing = DeleteActions.IsVisible = true;
-        Filter.IsEnabled = SkinActions.IsVisible = TrashButton.IsVisible = false;
+        Filter.IsEnabled = SkinOptions.IsVisible = Slim.IsVisible = false;
+        Filter.Text = "";
         ConfirmDelete.Content = "Delete selected";
         ConfirmDelete.IsEnabled = false;
         ListItems();
@@ -64,7 +65,8 @@ public partial class WardrobeView
         {
             _confirming = true;
             Items.IsEnabled = false;
-            Notice.Text = $"Move {_marked.Count} selected skin(s) to the Windows Recycle Bin?";
+            Notice.Text = _marked.Count == 1 ? "Move this skin to the Recycle Bin?"
+                : $"Move {_marked.Count} skins to the Recycle Bin?";
             ConfirmDelete.Content = "Move to Recycle Bin";
             CancelDelete.Focus();
             return;

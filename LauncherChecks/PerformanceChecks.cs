@@ -65,7 +65,7 @@ internal static class PerformanceChecks
             Click("WardrobeTab");
             Report("Wardrobe (250 imported skins)");
             var wardrobe = window.FindControl<WardrobeView>("Wardrobe")!;
-            if (!wardrobe.IsEffectivelyVisible || wardrobe.FindControl<ItemsControl>("Items")!.ItemCount != 251)
+            if (!wardrobe.IsEffectivelyVisible || wardrobe.ResultCount != 253)
                 throw new Exception("Memory check did not display the full skin collection.");
             Click("HomeTab");
             if (wardrobe.IsVisible) throw new Exception("Memory check did not return to Home.");

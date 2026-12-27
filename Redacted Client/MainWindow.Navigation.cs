@@ -15,6 +15,7 @@ public partial class MainWindow
         if (Wardrobe.IsVisible && tab != WardrobeTab) Wardrobe.ClosePreview();
         HomeBar.IsVisible = tab == HomeTab;
         WardrobeBar.IsVisible = Wardrobe.IsVisible = tab == WardrobeTab;
+        ForestBackdrop.SetWardrobeView(Wardrobe.IsVisible);
         ShopBar.IsVisible = ShopMessage.IsVisible = tab == ShopTab;
         DetailPage.IsVisible = tab != HomeTab;
         tab.Focus();

@@ -61,3 +61,6 @@ coverage/
 .DS_Store
 Thumbs.db
 Desktop.ini
+
+# Private Obsidian notes and workspace
+/VAULT/

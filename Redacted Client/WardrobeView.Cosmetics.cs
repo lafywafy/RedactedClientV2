@@ -104,6 +104,6 @@ public partial class WardrobeView
         ApplyHome(_avatar);
         SyncAvatar();
         ListItems();
-        Notice.Text = remove ? "Removed from Home." : "Equipped on Home. Drag your model to rotate it.";
+        Notice.Text = remove ? "Removed from Home." : "Equipped on Home.";
     }
 }
