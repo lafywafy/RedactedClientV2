@@ -1,7 +1,7 @@
 #include "topbar.h"
 #include <SDL3_ttf/SDL_ttf.h>
 #define CLAY_IMPLEMENTATION
-#include "vendor/clay.h"
+#include "../vendor/clay.h"
 
 #include "model.h"
 #include "play.h"

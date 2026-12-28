@@ -2,7 +2,7 @@
 #include <SDL3/SDL.h>
 static bool test_browser(const char *);
 #define SDL_OpenURL test_browser
-#include "../auth.c"
+#include "../src/auth.c"
 #define CHECK(expr) do { if(!(expr)) {fprintf(stderr,"failed at line %d: %s\n",__LINE__,#expr);exit(1);} } while(0)
 
 static bool test_browser(const char *url) {

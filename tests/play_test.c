@@ -1,6 +1,6 @@
-#include "../topbar.h"
-#include "../inventory.h"
-#include "../play.h"
+#include "../src/topbar.h"
+#include "../src/inventory.h"
+#include "../src/play.h"
 #include <stdio.h>
 #define CHECK(x) do { if(!(x)) {fprintf(stderr,"failed at %d: %s\n",__LINE__,#x);return 1;} } while(0)
 

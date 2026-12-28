@@ -18,7 +18,7 @@ typedef int SOCKET;
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "vendor/cJSON.h"
+#include "../vendor/cJSON.h"
 #include "auth.h"
 
 #define MS "https://login.microsoftonline.com/consumers/oauth2/v2.0/"

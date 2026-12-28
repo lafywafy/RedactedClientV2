@@ -1,7 +1,7 @@
 #include "play.h"
 #include "settings.h"
 #include <SDL3_ttf/SDL_ttf.h>
-#include "vendor/clay.h"
+#include "../vendor/clay.h"
 
 enum { OUTSIDE, PLAY_FACE, SWITCH, PANEL, FIRST_ROW };
 static const char *versions[]={"1.8","26.4"};

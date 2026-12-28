@@ -1,4 +1,4 @@
-#include "../game.c"
+#include "../src/game.c"
 #include <stdio.h>
 #define CHECK(x) do { if(!(x)) { fprintf(stderr,"Failed line %d\n",__LINE__); return 1; } } while(0)
 

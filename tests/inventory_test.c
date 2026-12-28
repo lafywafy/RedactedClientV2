@@ -1,4 +1,4 @@
-#include "../inventory.h"
+#include "../src/inventory.h"
 #include <stdio.h>
 #define CHECK(x) do { if(!(x)) { fprintf(stderr,"Failed at %d: %s\n",__LINE__,#x); return 1; } } while(0)
 static bool complete(void) {

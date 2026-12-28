@@ -1,5 +1,5 @@
 #include "game.h"
-#include "vendor/cJSON.h"
+#include "../vendor/cJSON.h"
 #include <curl/curl.h>
 #include <openssl/sha.h>
 #include <zlib.h>

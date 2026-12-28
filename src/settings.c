@@ -1,5 +1,5 @@
 #include "settings.h"
-#include "vendor/cJSON.h"
+#include "../vendor/cJSON.h"
 #include <string.h>
 #include <stdlib.h>
 

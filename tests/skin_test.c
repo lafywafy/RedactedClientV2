@@ -1,5 +1,5 @@
-#include "../model.h"
-#include "../pages.inc"
+#include "../src/model.h"
+#include "../src/pages.inc"
 #include <stdio.h>
 #define CHECK(x) do { if(!(x)) {fprintf(stderr,"failed at %d: %s\n",__LINE__,SDL_GetError());return 1;} } while(0)
 
