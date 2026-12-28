@@ -1,0 +1,20 @@
+#pragma once
+#include <SDL3/SDL.h>
+enum { WIDTH_PX, HEIGHT_PX, MEMORY, JVM, GAME_ARGS, ENV_VARS, PRE, WRAPPER, POST, J8_PATH, J25_PATH, FIELD_COUNT };
+typedef struct {
+    bool discord,maximized,tray,close,fullscreen;
+    int accent,gpu;
+    char field[FIELD_COUNT][1024];
+} Preferences;
+extern Preferences prefs;
+extern char data_root[1024];
+extern const char *themes[];
+#define THEMES 12
+void defaults(Preferences *p,SDL_Window *w);
+void read_preferences(Preferences *p);
+void load_settings(SDL_Window *w);
+bool save_settings(const Preferences *p);
+Uint32 tint(Uint32 rgb,int theme);
+void desktop_tick(SDL_Window *w);
+bool close_window(SDL_Window *w);
+void desktop_quit(void);

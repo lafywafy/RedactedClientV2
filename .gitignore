@@ -1,66 +1,129 @@
-# .NET build outputs
-[Bb]in/
-[Oo]bj/
-[Dd]ebug/
-[Rr]elease/
-publish/
-artifacts/
-
-# Visual Studio, VS Code and Rider
+# Private notes and local tooling
+/VAULT/
+.obsidian/
+.codex/
 .vs/
 .vscode/
 .idea/
 *.user
 *.suo
-*.userosscache
-*.sln.docstates
-*.DotSettings.user
 
-# Avalonia
-.avalonia-build-tasks/
-
-# NuGet
-*.nupkg
-*.snupkg
-
-# Authentication and secrets
-*.db
-*.db-*
+# Local credentials and signing material. Keep sanitized templates available.
 .env
 .env.*
 !.env.example
+!.env.sample
+!.env.template
+.envrc
+.secrets/
+secrets/
 secrets.json
-tokens.json
-accounts.json
+credentials.json
+client_secret*.json
+*.key
+*.pem
 *.pfx
 *.p12
-*.key
+*.jks
+*.keystore
+id_rsa
+id_ed25519
 
-# Minecraft runtime and downloaded files
-.minecraft/
-runtime/
-natives/
-libraries/
-versions/
-mods/
-saves/
-crash-reports/
+# Launcher profiles, sessions and local settings
+/Redacted Client V2/
+settings.json
+accounts.json
+launcher_accounts.json
+launcher_profiles.json
+tokens.json
+token.json
+session.json
+auth_cache*
+msal_cache*
+cookies.txt
+launch-[0-9]*.txt
 
-# Logs and temporary files
+# Minecraft downloads and player data copied into the workspace
+/.minecraft/
+/runtime/
+/instances/
+/libraries/
+/versions/
+/assets/indexes/
+/assets/objects/
+/assets/virtual/
+/saves/
+/mods/
+/screenshots/
+servers.dat*
+*.part
+
+# Build trees, downloaded toolchains and generated CMake files
+/build/
+/build-*/
+/cmake-build-*/
+/out/
+/dist/
+bin/
+obj/
+/Debug/
+/Release/
+/RelWithDebInfo/
+/MinSizeRel/
+CMakeUserPresets.json
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+compile_commands.json
+CTestTestfile.cmake
+DartConfiguration.tcl
+Testing/
+_deps/
+build.ninja
+.ninja_deps
+.ninja_log
+/Makefile
+
+# Compiled artifacts and debug symbols
+*.o
+*.obj
+*.a
+*.lib
+*.exe
+*.dll
+*.pdb
+*.ilk
+*.exp
+*.so
+*.so.*
+*.dylib
+*.dSYM/
+*.app/
+*.class
+*.jar
+
+# Local test runs, previews, logs and crash reports
+/inventory-fixture/
+/settings-sandbox/
+/test-natives/
+/preview.png
 logs/
+crash-reports/
 *.log
+*.dmp
+*.mdmp
+hs_err_pid*
+replay_pid*
+*.gcda
+*.gcno
+*.profraw
+
+# Editor backups, caches and OS metadata
+.cache/
 *.tmp
 *.bak
-*.cache
-
-# Test results
-TestResults/
-coverage/
-
-# Operating system files
+*.swp
+*~
 .DS_Store
 Thumbs.db
 Desktop.ini
-
-# Private Obsidian notes and workspace
-/VAULT/

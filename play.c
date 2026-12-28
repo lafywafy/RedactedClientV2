@@ -1,0 +1,383 @@
+#include "play.h"
+#include "settings.h"
+#include <SDL3_ttf/SDL_ttf.h>
+#include "vendor/clay.h"
+
+enum { OUTSIDE, PLAY_FACE, SWITCH, PANEL, FIRST_ROW };
+static const char *versions[]={"1.8","26.4"};
+static SDL_Texture *play_text,*numbers[2];
+static SDL_FRect hits[FIRST_ROW+2];
+static SDL_Window *window;
+static TTF_Font *search_font;
+static SDL_Texture *titles[2],*subtitle,*hint,*empty,*query_text;
+static char query[32];
+static bool opened,query_dirty;
+static int cursor;
+static int visible[2],matches;
+static int selected,pressed;
+static bool focused,requested,cancellable;
+static char activity[64];
+static int percent;
+static SDL_Texture *activity_text,*cancel_text;
+
+bool take_play_request(void)
+{
+    bool result=requested;
+    requested=false;
+    return result;
+}
+
+const char *selected_version(void) { return versions[selected]; }
+
+static SDL_Texture *label(SDL_Renderer *r,TTF_Font *font,const char *text)
+{
+    SDL_Surface *surface=TTF_RenderText_Blended(font,text,0,(SDL_Color){255,251,245,255});
+    if(!surface) return NULL;
+    SDL_Texture *texture=SDL_CreateTextureFromSurface(r,surface);
+    SDL_DestroySurface(surface);
+    return texture;
+}
+
+bool init_play(SDL_Renderer *r)
+{
+    char *file=NULL;
+    if(SDL_asprintf(&file,"%sassets/Inter-Bold.ttf",SDL_GetBasePath())<0) return false;
+    TTF_Font *font=TTF_OpenFont(file,52);
+    SDL_free(file);
+    if(!font) return false;
+    play_text=label(r,font,"PLAY");
+    TTF_SetFontSize(font,40);
+    for(int i=0;i<2;i++) numbers[i]=label(r,font,versions[i]);
+    window=SDL_GetRenderWindow(r);
+    TTF_SetFontSize(font,32);
+    titles[0]=label(r,font,"Minecraft 1.8");
+    titles[1]=label(r,font,"Minecraft 26.4");
+    TTF_CloseFont(font);
+    if(SDL_asprintf(&file,"%sassets/Inter-Medium.ttf",SDL_GetBasePath())<0) return false;
+    search_font=TTF_OpenFont(file,28);
+    SDL_free(file);
+    if(!search_font) return false;
+    cancel_text=label(r,search_font,"Cancel");
+    subtitle=label(r,search_font,"Redacted Client");
+    hint=label(r,search_font,"Search versions...");
+    empty=label(r,search_font,"No matching versions");
+    return play_text && numbers[0] && numbers[1] && titles[0] && titles[1] && subtitle && hint && empty && cancel_text;
+}
+
+void destroy_play(void)
+{
+    if(opened) SDL_StopTextInput(window);
+    SDL_DestroyTexture(activity_text);
+    SDL_DestroyTexture(cancel_text);
+    if(search_font) TTF_CloseFont(search_font);
+    SDL_DestroyTexture(query_text);
+    SDL_DestroyTexture(empty);
+    SDL_DestroyTexture(hint);
+    SDL_DestroyTexture(subtitle);
+    for(int i=0;i<2;i++) SDL_DestroyTexture(titles[i]);
+    SDL_DestroyTexture(play_text);
+    for(int i=0;i<2;i++) SDL_DestroyTexture(numbers[i]);
+}
+
+// This row shares the header's Clay layout and display scale.
+void layout_play(float scene_height)
+{
+    float h=SDL_min(scene_height*.14f,SDL_clamp(scene_height*.105f,46.f,74.f));
+    uint16_t margin=(uint16_t)SDL_roundf(scene_height*.125f-h*.5f);
+    CLAY({.layout={.sizing={CLAY_SIZING_GROW(),CLAY_SIZING_GROW()},
+                   .padding={.bottom=margin},.childAlignment={CLAY_ALIGN_X_CENTER,CLAY_ALIGN_Y_BOTTOM}}}) {
+        CLAY({.id=CLAY_ID("Play"),.layout={.sizing={CLAY_SIZING_FIXED(3.2f*h),CLAY_SIZING_FIXED(h)}}}) {}
+        CLAY({.id=CLAY_ID("Version"),.layout={.sizing={CLAY_SIZING_FIXED(1.95f*h),CLAY_SIZING_FIXED(h)}}}) {}
+    }
+}
+
+static int hit(float x,float y)
+{
+    SDL_FPoint point={x,y};
+    if(opened && SDL_PointInRectFloat(&point,&hits[PANEL])) {
+        for(int i=0;i<matches;i++)
+            if(SDL_PointInRectFloat(&point,&hits[FIRST_ROW+i])) return FIRST_ROW+visible[i];
+        return PANEL;
+    }
+    if(SDL_PointInRectFloat(&point,&hits[SWITCH])) return SWITCH;
+    if(SDL_PointInRectFloat(&point,&hits[PLAY_FACE])) return PLAY_FACE;
+    return OUTSIDE;
+}
+
+static void filter_versions(void)
+{
+    matches=0;
+    for(int i=0;i<2;i++) {
+        char title[64];
+        SDL_snprintf(title,sizeof title,"Minecraft %s Redacted Client",versions[i]);
+        if(!query[0] || SDL_strcasestr(title,query)) visible[matches++]=i;
+    }
+    cursor=query[0]?0:selected;
+    query_dirty=true;
+}
+
+static void menu(bool show)
+{
+    opened=show;
+    if(show) {
+        query[0]=0;
+        filter_versions();
+        SDL_StartTextInput(window);
+    } else SDL_StopTextInput(window);
+}
+
+void play_status(const char *text,int progress,bool cancel)
+{
+    if(*text && opened) menu(false);
+    if(*text) focused=false;
+    cancellable=cancel;
+    percent=progress;
+    if(SDL_strcmp(activity,text)) {
+        SDL_strlcpy(activity,text,sizeof activity);
+        SDL_DestroyTexture(activity_text);
+        activity_text=*text?label(SDL_GetRenderer(window),search_font,text):NULL;
+    }
+}
+
+bool play_event(const SDL_Event *e)
+{
+    if(e->type==SDL_EVENT_WINDOW_FOCUS_LOST) {
+        pressed=OUTSIDE;
+        focused=false;
+        if(opened) menu(false);
+    }
+    if(opened && e->type==SDL_EVENT_TEXT_INPUT) {
+        size_t n=SDL_strlen(query);
+        for(const unsigned char *p=(const unsigned char *)e->text.text;*p && n<sizeof query-1;p++)
+            if(*p>=32 && *p<=126) query[n++]=*p;
+        query[n]=0;
+        filter_versions();
+        return true;
+    }
+    if(e->type==SDL_EVENT_KEY_DOWN) {
+        SDL_Keycode key=e->key.key;
+        if(opened) {
+            if(key==SDLK_ESCAPE || key==SDLK_TAB) menu(false);
+            else if(key==SDLK_BACKSPACE && query[0]) {
+                query[SDL_strlen(query)-1]=0;
+                filter_versions();
+            } else if((key==SDLK_DOWN || key==SDLK_UP) && matches)
+                cursor=(cursor+(key==SDLK_DOWN?1:matches-1))%matches;
+            else if(key==SDLK_RETURN && matches && !e->key.repeat) {
+                selected=visible[cursor];
+                menu(false);
+            }
+            return true;
+        }
+        if(*activity) {
+            if(key==SDLK_ESCAPE && cancellable && !e->key.repeat) requested=true;
+            return false;
+        }
+        if(!focused && key==SDLK_RETURN && !e->key.repeat) {
+            requested=true;
+            return true;
+        }
+        if(key==SDLK_TAB) {
+            if(!e->key.repeat) focused=!focused;
+            return true;
+        }
+        if(focused && key==SDLK_ESCAPE) focused=false;
+        if(focused && (key==SDLK_DOWN || key==SDLK_RETURN || key==SDLK_SPACE)) {
+            if(!e->key.repeat) menu(true);
+            return true;
+        }
+    }
+    if((e->type==SDL_EVENT_MOUSE_BUTTON_DOWN || e->type==SDL_EVENT_MOUSE_BUTTON_UP) &&
+       e->button.button==SDL_BUTTON_LEFT) {
+        int target=hit(e->button.x,e->button.y);
+        if(e->type==SDL_EVENT_MOUSE_BUTTON_DOWN) {
+            focused=false;
+            if(opened && target==OUTSIDE) menu(false);
+            pressed=target;
+            return pressed!=OUTSIDE;
+        }
+        int start=pressed;
+        pressed=OUTSIDE;
+        if(start==target) {
+            if(*activity) {
+                if(target==SWITCH && cancellable) requested=true;
+            } else if(target==SWITCH) menu(!opened);
+            else if(target>=FIRST_ROW) {
+                selected=target-FIRST_ROW;
+                menu(false);
+            } else if(target==PLAY_FACE) {
+                if(opened) menu(false);
+                else requested=true;
+            }
+        }
+        return start!=OUTSIDE;
+    }
+    return false;
+}
+static void block(SDL_Renderer *r,float x,float y,float w,float h,Uint32 rgb,Uint8 alpha)
+{
+    rgb=tint(rgb,prefs.accent);
+    SDL_SetRenderDrawColor(r,rgb>>16,rgb>>8,rgb,alpha);
+    SDL_FRect rect={x,y,w,h};
+    SDL_RenderFillRect(r,&rect);
+}
+
+static float mix(float a,float b,float t) { return a+(b-a)*t; }
+
+// Stepped outer corners, square inner seam and a narrow bottom bevel.
+static void segment(SDL_Renderer *r,SDL_FRect b,int side,bool hot,bool down,float px)
+{
+    bool play=side==PLAY_FACE;
+    float x=b.x,y=b.y,w=b.w,h=b.h;
+    Uint32 rim=play?0xff7770:0xb83c45;
+    Uint32 top=play?(hot?0xff6253:0xff4847):(hot?0x8e303e:0x5c1a28);
+    Uint32 bottom=play?(hot?0xec2438:0xce142b):(hot?0x5b1424:0x310d19);
+    top=tint(top,prefs.accent); bottom=tint(bottom,prefs.accent);
+    float step=px*2;
+    float lip=(down?1:3)*px;
+    float lift=down?2*px:0;
+    y+=lift;
+    h-=lift;
+    // Horizontal strips keep the staircase silhouette aligned to whole pixels.
+    float stops[]={0,step,2*step,h-2*step,h-step,h};
+    for(int k=0;k<5;k++) {
+        float inset=step*SDL_abs(2-k);
+        float left=x+(play?inset:0),right=x+w-(play?0:inset);
+        float a=y+stops[k],z=y+stops[k+1];
+        block(r,left,a,right-left,z-a,play?0x800e23:0x290711,255);
+        z=SDL_min(z,y+h-lip);
+        if(z<=a) continue;
+        SDL_Vertex v[4]={0};
+        for(int i=0;i<4;i++) {
+            float yy=i<2?a:z;
+            float t=(yy-y)/(h-lip);
+            v[i].position=(SDL_FPoint){i%2?right:left,yy};
+            v[i].color=(SDL_FColor){
+                mix((top>>16)/255.f,(bottom>>16)/255.f,t),
+                mix(((top>>8)&255)/255.f,((bottom>>8)&255)/255.f,t),
+                mix((top&255)/255.f,(bottom&255)/255.f,t),1};
+        }
+        const int indices[]={0,1,2,2,1,3};
+        SDL_RenderGeometry(r,NULL,v,4,indices,6);
+        block(r,play?left:right-px,a,px,z-a,rim,200);
+    }
+    block(r,x+(play?2*step:0),y,w-2*step,px,rim,255);
+    if(!play) block(r,x,y,px,h-lip,0xff8583,95);
+}
+
+static void centered(SDL_Renderer *r,SDL_Texture *text,float x,float y,float scale)
+{
+    float w=SDL_roundf(text->w*scale),h=SDL_roundf(text->h*scale);
+    SDL_FRect dst={SDL_roundf(x-w/2),SDL_roundf(y-h/2),w,h};
+    SDL_RenderTexture(r,text,NULL,&dst);
+}
+
+static void text_left(SDL_Renderer *r,SDL_Texture *t,float x,float y,float s,bool muted)
+{
+    SDL_SetTextureColorMod(t,muted?175:255,muted?172:255,muted?185:255);
+    centered(r,t,x+t->w*s*.5f,y,s);
+}
+
+static void draw_menu(SDL_Renderer *r,SDL_Texture *logo,float x,float end,float y,float h,float density)
+{
+    float s=SDL_max(.82f,h/64);
+    float w=SDL_roundf(356*s);
+    float left=SDL_roundf((x+end-w)/2),top=SDL_roundf(y-207*s);
+    float height=197*s;
+    hits[PANEL]=(SDL_FRect){left/density,top/density,w/density,height/density};
+    block(r,left-3*s,top+3*s,w+6*s,height+4*s,0x080409,175);
+    block(r,left-2*s,top-2*s,w+4*s,height+4*s,0x080609,255);
+    block(r,left,top,w,height,0x47343e,255);
+    block(r,left+s,top+s,w-2*s,height-2*s,0x19171e,255);
+    block(r,left+12*s,top+12*s,w-24*s,36*s,0x57414d,255);
+    block(r,left+13*s,top+13*s,w-26*s,34*s,0x0d0c12,255);
+    float lens=left+30*s;
+    for(int i=0;i<24;i++) {
+        float a=i*SDL_PI_F/12;
+        block(r,SDL_roundf(lens+5*s*SDL_cosf(a)),SDL_roundf(top+28*s+5*s*SDL_sinf(a)),2*s,2*s,0xaba5b3,255);
+    }
+    for(int i=4;i<=8;i++) block(r,lens+i*s,top+(28+i)*s,2*s,2*s,0xaba5b3,255);
+    if(query_dirty) {
+        SDL_DestroyTexture(query_text);
+        query_text=query[0]?label(r,search_font,query):NULL;
+        query_dirty=false;
+    }
+    SDL_Texture *text=query_text?query_text:hint;
+    float size=SDL_min(.5f*s,(w-72*s)/text->w);
+    text_left(r,text,left+47*s,top+30*s,size,!query_text);
+    if((SDL_GetTicks()/550)%2==0)
+        block(r,left+45*s+(query_text?text->w*size+4*s:0),top+22*s,SDL_max(1.f,s),16*s,0xff686e,255);
+    block(r,left+s,top+59*s,w-2*s,2*s,0x09080d,255);
+    if(!matches) centered(r,empty,left+w/2,top+127*s,.5f*s);
+    float mx,my;
+    SDL_GetMouseState(&mx,&my);
+    for(int i=0;i<matches;i++) {
+        int id=visible[i];
+        float row=top+(69+62*i)*s;
+        hits[FIRST_ROW+i]=(SDL_FRect){(left+9*s)/density,row/density,(w-18*s)/density,57*s/density};
+        SDL_FPoint point={mx,my};
+        bool hot=SDL_GetMouseFocus()==window && SDL_PointInRectFloat(&point,&hits[FIRST_ROW+i]);
+        if(hot || cursor==i)
+            block(r,left+9*s,row,w-18*s,57*s,hot?0x463039:0x32232d,255);
+        if(id==selected) {
+            block(r,left+9*s,row,3*s,57*s,0xff4049,255);
+            for(int j=0;j<9;j++)
+                block(r,left+w-(40-j*2)*s,row+(30-SDL_abs(j-2)*2)*s,3*s,3*s,0xff6268,255);
+        }
+        SDL_FRect icon={left+22*s,row+13*s,31*s,31*s};
+        SDL_RenderTexture(r,logo,NULL,&icon);
+        text_left(r,titles[id],left+66*s,row+18*s,.5f*s,false);
+        text_left(r,subtitle,left+66*s,row+39*s,.46f*s,true);
+    }
+}
+void draw_play(SDL_Renderer *r,float scale,SDL_Texture *logo)
+{
+
+    float density=SDL_GetWindowPixelDensity(window);
+    Clay_BoundingBox p=Clay_GetElementData(CLAY_ID("Play")).boundingBox;
+    Clay_BoundingBox v=Clay_GetElementData(CLAY_ID("Version")).boundingBox;
+    float x=SDL_roundf(p.x*scale),y=SDL_roundf(p.y*scale);
+    float seam=SDL_roundf(v.x*scale),end=SDL_roundf((v.x+v.width)*scale);
+    float h=SDL_roundf(p.height*scale);
+    SDL_FRect left={x,y,seam-x,h},right={seam,y,end-seam,h};
+    hits[PLAY_FACE]=(SDL_FRect){x/density,y/density,left.w/density,h/density};
+    hits[SWITCH]=(SDL_FRect){seam/density,y/density,right.w/density,h/density};
+    float mx,my;
+    SDL_GetMouseState(&mx,&my);
+    int hover=SDL_GetMouseFocus()==window?hit(mx,my):OUTSIDE;
+    float px=SDL_max(1.f,SDL_roundf(h/32));
+    bool play_down=hover==PLAY_FACE && pressed==PLAY_FACE;
+    bool switch_down=hover==SWITCH && pressed==SWITCH;
+    segment(r,left,PLAY_FACE,hover==PLAY_FACE,play_down,px);
+    segment(r,right,SWITCH,hover==SWITCH || focused || opened,switch_down,px);
+    float cy=SDL_roundf(y+h/2-1.5f*px);
+    float py=cy+(play_down?2*px:0),vy=cy+(switch_down?2*px:0);
+    float unit=h/64;
+    float center=SDL_roundf(x+left.w/2);
+    // Keep the glyphs legible on luminous palettes such as mint and white.
+    Uint32 face=tint(0xee3038,prefs.accent);
+    bool bright=(face>>16)*24+((face>>8)&255)*66+(face&255)*10>14500;
+    Uint32 ink=bright?0x120a10:0xfff9f2;
+    SDL_SetTextureColorMod(activity_text?activity_text:play_text,bright?18:255,bright?12:255,bright?18:255);
+    if(activity_text) {
+        float size=SDL_min(.53f*unit,(left.w-18*unit)/activity_text->w);
+        centered(r,activity_text,center,cy,size);
+        centered(r,cancellable?cancel_text:numbers[selected],seam+right.w/2,vy,(cancellable?.53f:.46f)*unit);
+        if(percent>=0) {
+            block(r,x+6*px,y+h-6*px,left.w-12*px,2*px,0x650b1c,220);
+            block(r,x+6*px,y+h-6*px,(left.w-12*px)*percent/100.f,2*px,0xffefe8,255);
+        }
+        return;
+    }
+    // A pixel triangle cut to the same grid as the forest.
+    float dot=SDL_max(1.f,SDL_roundf(3*unit));
+    for(int i=0;i<5;i++)
+        block(r,SDL_roundf(center-47*unit)+i*dot,SDL_roundf(py-(4.5f-i)*dot),
+              dot,(9-2*i)*dot,ink,255);
+    centered(r,play_text,center+14*unit,py,.48f*unit);
+    centered(r,numbers[selected],seam+right.w/2,vy,.46f*unit);
+    if(focused) {
+        block(r,seam+right.w*.31f,y+h-5*px,right.w*.38f,px,0xffe6dc,255);
+    }
+    if(opened) draw_menu(r,logo,x,end,y,h,density);
+}

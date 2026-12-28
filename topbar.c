@@ -1,0 +1,288 @@
+#include "topbar.h"
+#include <SDL3_ttf/SDL_ttf.h>
+#define CLAY_IMPLEMENTATION
+#include "vendor/clay.h"
+
+#include "model.h"
+#include "play.h"
+#include "pages.inc"
+#include "game.h"
+#include "inventory.h"
+#include "launch.inc"
+static void *arena;
+static SDL_Texture *logo, *labels[4];
+static const char *names[]={"Wardrobe","Home","Shop","Microsoft login"};
+
+bool init_bar(SDL_Renderer *r, SDL_Surface *icon)
+{
+    if (!TTF_Init() || !init_play(r)) return false;
+    init_nametags();
+    logo=SDL_CreateTextureFromSurface(r,icon);
+    if (!logo) return false;
+    for(int i=0;i<4;i++) {
+        labels[i]=caption(r,names[i],i==3?28:29);
+        if(!labels[i]) return false;
+    }
+    title[WARDROBE]=caption(r,"Wardrobe",52);
+
+    title[SHOP]=caption(r,"Come back later",52);
+    char *file=NULL;
+    if(SDL_asprintf(&file,"%sassets/fallback.png",SDL_GetBasePath())<0) return false;
+    SDL_Surface *source=IMG_Load(file);
+    SDL_free(file);
+    if(!source) return false;
+    // Sample one texel per cell of the enlarged classic skin.
+    SDL_Surface *atlas=SDL_ScaleSurface(source,64,32,SDL_SCALEMODE_NEAREST);
+    SDL_DestroySurface(source);
+    if(!atlas) return false;
+    skin=SDL_CreateTextureFromSurface(r,atlas);
+    SDL_DestroySurface(atlas);
+    skin_name=caption(r,"Default",34);
+    if(!skin || !skin_name || !title[0] || !title[2]) return false;
+    SDL_SetTextureScaleMode(skin,SDL_SCALEMODE_NEAREST);
+    uint32_t bytes=Clay_MinMemorySize();
+    arena=SDL_malloc(bytes);
+    return arena && Clay_Initialize(Clay_CreateArenaWithCapacityAndMemory(bytes,arena),
+                                   (Clay_Dimensions){1250,56},(Clay_ErrorHandler){0});
+}
+
+static void shutdown_options(void);
+void destroy_bar(void)
+{
+    shutdown_options();
+    shutdown_install();
+    stop_account();
+    destroy_play();
+    destroy_clearing();
+    destroy_nametags();
+    SDL_DestroyTexture(skin);
+    SDL_DestroyTexture(skin_name);
+    for(int i=0;i<3;i++) SDL_DestroyTexture(title[i]);
+    SDL_free(arena);
+    SDL_DestroyTexture(logo);
+    for (int i=0;i<4;i++) SDL_DestroyTexture(labels[i]);
+    if (TTF_WasInit()) TTF_Quit();
+}
+
+#define BOX(w,h) {CLAY_SIZING_FIXED(w),CLAY_SIZING_FIXED(h)}
+#define CENTER {CLAY_ALIGN_X_CENTER,CLAY_ALIGN_Y_CENTER}
+static void picture(SDL_Texture *texture,float w,float h)
+{
+    CLAY({.layout={.sizing=BOX(w,h)},.image={.imageData=texture}}) {}
+}
+
+// Store Clay bounds in window coordinates so native hit testing stays independent of rendering.
+enum { NONE, MINIMIZE, MAXIMIZE, CLOSE, LOGO, LOGIN, FIRST_TAB, COUNT=FIRST_TAB+3 };
+static SDL_FRect bounds[COUNT];
+static float bar_height;
+static int pressed;
+#include <string.h>
+static int button_at(float x,float y);
+#include "options.inc"
+
+static int button_at(float x,float y)
+{
+    SDL_FPoint point={x,y};
+    for(int i=1;i<COUNT;i++)
+        if(SDL_PointInRectFloat(&point,&bounds[i])) return i;
+    return NONE;
+}
+
+SDL_HitTestResult SDLCALL bar_hit_test(SDL_Window *window,const SDL_Point *p,void *data)
+{
+    if(SDL_GetWindowFlags(window)&SDL_WINDOW_FULLSCREEN) return SDL_HITTEST_NORMAL;
+    (void)data;
+    if(p->y>=0 && p->y<bar_height && !button_at(p->x,p->y))
+        return SDL_HITTEST_DRAGGABLE;
+    return SDL_HITTEST_NORMAL;
+}
+
+static void toggle_maximize(SDL_Window *window)
+{
+    SDL_SetWindowFullscreen(window,!(SDL_GetWindowFlags(window)&SDL_WINDOW_FULLSCREEN));
+}
+
+bool handle_bar_event(SDL_Window *window,const SDL_Event *e)
+{
+    if(options_event(window,e)) return true;
+    if(page==HOME && play_event(e)) {
+        if(take_play_request()) request_play(window);
+        return true;
+    }
+    if(page!=SHOP && page!=SETTINGS) model_event(e);
+    if(e->type==SDL_EVENT_KEY_DOWN && !e->key.repeat) {
+        if(e->key.key==SDLK_ESCAPE) page=HOME;
+        if(e->key.key==SDLK_F11) toggle_maximize(window);
+    }
+    if(e->type==SDL_EVENT_WINDOW_MAXIMIZED && !(SDL_GetWindowFlags(window)&SDL_WINDOW_FULLSCREEN)) {
+        SDL_RestoreWindow(window);
+        SDL_SetWindowFullscreen(window,true);
+    }
+    if(e->type==SDL_EVENT_WINDOW_FOCUS_LOST) pressed=NONE;
+    if(e->type!=SDL_EVENT_MOUSE_BUTTON_DOWN && e->type!=SDL_EVENT_MOUSE_BUTTON_UP) return true;
+    if(e->button.button!=SDL_BUTTON_LEFT) return true;
+    int target=button_at(e->button.x,e->button.y);
+    if(e->type==SDL_EVENT_MOUSE_BUTTON_DOWN) {
+        pressed=target;
+        // Some window managers deliver double-clicks directly to the application.
+        if(!target && e->button.y<bar_height && e->button.clicks==2) toggle_maximize(window);
+    } else {
+        int start=pressed;
+        pressed=NONE;
+        if(start==target) {
+            if(target==CLOSE) return close_window(window);
+            if(target==LOGO) open_options(window,0);
+            if(target>=FIRST_TAB) select_page(target-FIRST_TAB);
+            if(target==LOGIN && !installer) login(window);
+            if(target==MINIMIZE) SDL_MinimizeWindow(window);
+            if(target==MAXIMIZE) toggle_maximize(window);
+        }
+    }
+    return true;
+}
+
+static int symbols[4];
+static void symbol(int i,float w,float h)
+{
+    CLAY({.layout={.sizing=BOX(w,h)},.image={.imageData=&symbols[i]}}) {}
+}
+
+static void layout_header(float w)
+{
+    float nav=68;
+    for(int i=0;i<3;i++) nav+=labels[i]->w*.5f;
+    float scale=SDL_min(1.f,.30f*w/nav);
+    float login=SDL_min(1.f,(.35f*w-128)/(39+labels[3]->w*.5f));
+
+    CLAY({.layout={.sizing=BOX(w,56),.childAlignment=CENTER}}) {
+        CLAY({.layout={.sizing=BOX(w*.35f,56),.padding={.left=10},.childAlignment={.y=CLAY_ALIGN_Y_CENTER}}}) {
+            CLAY({.id=CLAY_IDI("Button",LOGO),.layout={.sizing=BOX(42,42),.childAlignment=CENTER}}) { picture(logo,38,38); }
+        }
+        CLAY({.layout={.sizing=BOX(w*.30f,56),.childAlignment=CENTER,.childGap=(uint16_t)SDL_roundf(4*scale)}}) {
+            for(int i=0;i<3;i++) {
+                float tw=labels[i]->w*.5f*scale;
+                CLAY({.id=CLAY_IDI("Button",FIRST_TAB+i),.layout={.sizing=BOX(tw+20*scale,34*scale),.childAlignment=CENTER}}) {
+                    picture(labels[i],tw,labels[i]->h*.5f*scale);
+                }
+            }
+        }
+        CLAY({.layout={.sizing=BOX(w*.35f,56),.padding={.right=8},.childAlignment={CLAY_ALIGN_X_RIGHT,CLAY_ALIGN_Y_CENTER}}}) {
+            CLAY({.id=CLAY_IDI("Button",LOGIN),.layout={.sizing=BOX((39+labels[3]->w*.5f)*login,34),.childAlignment=CENTER,.childGap=(uint16_t)SDL_roundf(8*login)}}) {
+                if(!account) symbol(0,15*login,15*login);
+                picture(labels[3],labels[3]->w*.5f*login,labels[3]->h*.5f*login);
+            }
+            CLAY({.layout={.sizing=BOX(4,1)}}) {}
+            for(int i=1;i<=3;i++) {
+                CLAY({.id=CLAY_IDI("Button",i),.layout={.sizing=BOX(36,34),.childAlignment=CENTER}}) { symbol(i,12,12); }
+            }
+        }
+    }
+}
+
+static Clay_RenderCommandArray layout(float w,float h)
+{
+    Clay_SetLayoutDimensions((Clay_Dimensions){w,h});
+    Clay_BeginLayout();
+    CLAY({.layout={.sizing=BOX(w,h),.layoutDirection=CLAY_TOP_TO_BOTTOM}}) {
+        layout_header(w);
+        if(page==HOME) layout_play(h-56);
+    }
+    return Clay_EndLayout();
+}
+
+bool poll_account(SDL_Window *window)
+{
+    update_account(window);
+    poll_options(window);
+    return update_launch(window) || changed;
+}
+
+bool draw_ui(SDL_Renderer *r,int width,int height,int scene_height)
+{
+
+    if(changed) {
+        SDL_Texture *label=caption(r,status,28);
+        if(!label) return false;
+        SDL_DestroyTexture(labels[3]);
+        labels[3]=label;
+        changed=false;
+    }
+    float s=height/56.f,w=width/s;
+    const SDL_FColor shade[]={{25/255.f,9/255.f,12/255.f,1},{16/255.f,17/255.f,19/255.f,1},{38/255.f,12/255.f,14/255.f,1}};
+    SDL_Vertex v[6]={0};
+    for(int i=0;i<6;i++) {
+        v[i].position=(SDL_FPoint){(i/2)*width*.5f,(i%2)*height};
+        v[i].color=shade[i/2];
+        if(page==SETTINGS) v[i].color=(SDL_FColor){16/255.f,16/255.f,18/255.f,1};
+        else if(prefs.accent && i/2!=1) {
+            Uint32 c=tint(i/2?0x260c0e:0x19090c,prefs.accent);
+            v[i].color=(SDL_FColor){(c>>16)/255.f,((c>>8)&255)/255.f,(c&255)/255.f,1};
+        }
+    }
+    int idx[]={0,1,2,2,1,3,2,3,4,4,3,5};
+    if (!SDL_RenderGeometry(r,NULL,v,6,idx,12)) return false;
+    Clay_RenderCommandArray commands=layout(w,56+scene_height/s);
+    if(page==HOME) draw_play(r,s,logo);
+    SDL_Window *window=SDL_GetRenderWindow(r);
+    float density=SDL_GetWindowPixelDensity(window);
+    float unit=s/density;
+    bar_height=height/density;
+    for(int j=1;j<COUNT;j++) {
+        Clay_BoundingBox box=Clay_GetElementData(CLAY_IDI("Button",j)).boundingBox;
+        bounds[j]=(SDL_FRect){box.x*unit,box.y*unit,box.width*unit,box.height*unit};
+    }
+    float mx,my;
+    SDL_GetMouseState(&mx,&my);
+    int hover=button_at(mx,my);
+    if(SDL_GetMouseFocus()==window && hover!=NONE && hover<COUNT) {
+        SDL_FRect b=bounds[hover];
+        SDL_FRect face={b.x*density,b.y*density,b.w*density,b.h*density};
+        if(hover==CLOSE) SDL_SetRenderDrawColor(r,197,27,40,pressed==hover?185:255);
+        else SDL_SetRenderDrawColor(r,255,255,255,pressed==hover?45:24);
+        SDL_RenderFillRect(r,&face);
+    }
+    for(int i=0;i<commands.length;i++) {
+        Clay_RenderCommand *cmd=Clay_RenderCommandArray_Get(&commands,i);
+        if(cmd->commandType!=CLAY_RENDER_COMMAND_TYPE_IMAGE) continue;
+        void *data=cmd->renderData.image.imageData;
+        Clay_BoundingBox b=cmd->boundingBox;
+        SDL_FRect d={SDL_roundf(b.x*s),SDL_roundf(b.y*s),SDL_roundf(b.width*s),SDL_roundf(b.height*s)};
+        SDL_SetRenderDrawColor(r,223,223,228,255);
+        if(data==symbols) {
+            SDL_Color tiles[]={{242,80,34,255},{127,186,0,255},{0,164,239,255},{255,185,0,255}};
+            float u=d.w/15;
+            for(int j=0;j<4;j++) {
+                SDL_Color c=tiles[j];
+                SDL_SetRenderDrawColor(r,c.r,c.g,c.b,255);
+                SDL_FRect tile={d.x+(j%2)*8*u,d.y+(j/2)*8*u,7*u,7*u};
+                SDL_RenderFillRect(r,&tile);
+            }
+        } else if(data==symbols+1) {
+            d.y+=d.h/2; d.h=s;
+            SDL_RenderFillRect(r,&d);
+        } else if(data==symbols+2) {
+            if(SDL_GetWindowFlags(window)&SDL_WINDOW_FULLSCREEN) {
+                SDL_FRect front={d.x,d.y+3*s,9*s,9*s};
+                SDL_RenderRect(r,&front);
+                SDL_RenderLine(r,d.x+3*s,d.y,d.x+12*s-1,d.y);
+                SDL_RenderLine(r,d.x+12*s-1,d.y,d.x+12*s-1,d.y+9*s-1);
+                SDL_RenderLine(r,d.x+3*s,d.y,d.x+3*s,d.y+2*s);
+                SDL_RenderLine(r,d.x+10*s,d.y+9*s-1,d.x+12*s-1,d.y+9*s-1);
+            } else SDL_RenderRect(r,&d);
+        } else if(data==symbols+3) {
+            SDL_RenderLine(r,d.x,d.y,d.x+d.w-1,d.y+d.h-1);
+            SDL_RenderLine(r,d.x,d.y+d.h-1,d.x+d.w-1,d.y);
+        } else {
+            if(!SDL_RenderTexture(r,data,NULL,&d)) return false;
+            if(page!=SETTINGS && data==labels[page]) {
+                float u=b.width*s*2/labels[page]->w;
+                SDL_FRect line={SDL_roundf(d.x+(d.w-22*u)/2),SDL_roundf(height/2.f+14*u),22*u,3*u};
+                Uint32 linecolor=tint(0xff353d,prefs.accent);
+                SDL_SetRenderDrawColor(r,linecolor>>16,linecolor>>8,linecolor,255);
+                SDL_RenderFillRect(r,&line);
+            }
+        }
+    }
+    return true;
+}
+
