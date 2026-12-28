@@ -1,9 +1,11 @@
 #include "play.h"
 #include "settings.h"
+#include "clearing.h"
+#include "game.h"
 #include <SDL3_ttf/SDL_ttf.h>
 #include "../vendor/clay.h"
 
-enum { OUTSIDE, PLAY_FACE, SWITCH, PANEL, FIRST_ROW };
+enum { OUTSIDE, PLAY_FACE, SWITCH, SIGN, JOIN_PANEL, JOIN_BUTTON, FORGET_BUTTON, PANEL, FIRST_ROW };
 static const char *versions[]={"1.8","26.4"};
 static SDL_Texture *play_text,*numbers[2];
 static SDL_FRect hits[FIRST_ROW+2];
@@ -15,15 +17,16 @@ static bool opened,query_dirty;
 static int cursor;
 static int visible[2],matches;
 static int selected,pressed;
-static bool focused,requested,cancellable;
+static bool focused,cancellable;
+static PlayRequest requested;
 static char activity[64];
 static int percent;
 static SDL_Texture *activity_text,*cancel_text;
 
-bool take_play_request(void)
+PlayRequest take_play_request(void)
 {
-    bool result=requested;
-    requested=false;
+    PlayRequest result=requested;
+    requested=PLAY_NONE;
     return result;
 }
 
@@ -64,9 +67,16 @@ bool init_play(SDL_Renderer *r)
     return play_text && numbers[0] && numbers[1] && titles[0] && titles[1] && subtitle && hint && empty && cancel_text;
 }
 
+static bool editing,replace_address;
+static char address[sizeof ((Installation *)0)->server];
+static const char *join_error;
+enum { JOIN_TITLE, JOIN_FIELD, JOIN_HINT, JOIN_LABEL, FORGET_LABEL, SIGN_HINT, JOIN_TEXT_COUNT };
+static struct { char text[320]; SDL_Texture *texture; } join_text[JOIN_TEXT_COUNT];
+
 void destroy_play(void)
 {
-    if(opened) SDL_StopTextInput(window);
+    if(opened || editing) SDL_StopTextInput(window);
+    for(int i=0;i<JOIN_TEXT_COUNT;i++) SDL_DestroyTexture(join_text[i].texture);
     SDL_DestroyTexture(activity_text);
     SDL_DestroyTexture(cancel_text);
     if(search_font) TTF_CloseFont(search_font);
@@ -94,6 +104,11 @@ void layout_play(float scene_height)
 static int hit(float x,float y)
 {
     SDL_FPoint point={x,y};
+    if(editing) {
+        for(int i=FORGET_BUTTON;i>=JOIN_PANEL;i--)
+            if(SDL_PointInRectFloat(&point,&hits[i])) return i;
+        return OUTSIDE;
+    }
     if(opened && SDL_PointInRectFloat(&point,&hits[PANEL])) {
         for(int i=0;i<matches;i++)
             if(SDL_PointInRectFloat(&point,&hits[FIRST_ROW+i])) return FIRST_ROW+visible[i];
@@ -101,6 +116,8 @@ static int hit(float x,float y)
     }
     if(SDL_PointInRectFloat(&point,&hits[SWITCH])) return SWITCH;
     if(SDL_PointInRectFloat(&point,&hits[PLAY_FACE])) return PLAY_FACE;
+    SDL_FRect board=sign_bounds();
+    if(!opened && !*activity && SDL_PointInRectFloat(&point,&board)) return SIGN;
     return OUTSIDE;
 }
 
@@ -126,8 +143,102 @@ static void menu(bool show)
     } else SDL_StopTextInput(window);
 }
 
+static char *saved_server(void) { return prefs.field[selected?SERVER_26:SERVER_18]; }
+
+static void edit_join(bool show)
+{
+    editing=show;
+    focused=false;
+    pressed=OUTSIDE;
+    join_error=NULL;
+    if(show) {
+        SDL_strlcpy(address,saved_server(),sizeof address);
+        replace_address=*address!=0;
+        SDL_StartTextInput(window);
+    } else SDL_StopTextInput(window);
+}
+
+static void submit_join(bool forget)
+{
+    if(!forget && !valid_server_address(address)) {
+        join_error="Enter a server name or IP and optional port";
+        return;
+    }
+    const char *value=forget?"":address;
+    if(SDL_strcmp(saved_server(),value)) {
+        Preferences updated=prefs;
+        SDL_strlcpy(updated.field[selected?SERVER_26:SERVER_18],value,sizeof address);
+        if(!save_settings(&updated)) {
+            join_error="Could not save server in AppData";
+            return;
+        }
+        prefs=updated;
+    }
+    edit_join(false);
+    if(!forget) requested=PLAY_JOIN;
+}
+
+static void type_address(const char *text)
+{
+    if(!text) return;
+    size_t n=replace_address?0:SDL_strlen(address);
+    if(SDL_strlen(text)>=sizeof address-n) {
+        join_error="Address too long";
+        return;
+    }
+    for(const char *p=text;*p;p++) if((unsigned char)*p<=32 || (unsigned char)*p>126) {
+        join_error="Use a server name or IP without spaces";
+        return;
+    }
+    SDL_strlcpy(address+n,text,sizeof address-n);
+    replace_address=false;
+    join_error=NULL;
+}
+
+static bool join_event(const SDL_Event *e)
+{
+    if(e->type==SDL_EVENT_TEXT_INPUT) {
+        type_address(e->text.text);
+        return true;
+    }
+    if(e->type==SDL_EVENT_KEY_DOWN) {
+        SDL_Keycode key=e->key.key;
+        bool ctrl=(e->key.mod&(SDL_KMOD_CTRL|SDL_KMOD_GUI))!=0;
+        if(key==SDLK_ESCAPE) edit_join(false);
+        else if((key==SDLK_RETURN || key==SDLK_KP_ENTER) && !e->key.repeat) submit_join(false);
+        else if(ctrl && key==SDLK_A) replace_address=true;
+        else if(ctrl && key==SDLK_V && !e->key.repeat) {
+            char *text=SDL_GetClipboardText();
+            type_address(text);
+            SDL_free(text);
+        } else if(key==SDLK_BACKSPACE || key==SDLK_DELETE) {
+            if(*address) address[replace_address?0:SDL_strlen(address)-1]=0;
+            replace_address=false;
+            join_error=NULL;
+        } else if(key==SDLK_END || key==SDLK_RIGHT) replace_address=false;
+        return true;
+    }
+    if(e->type==SDL_EVENT_MOUSE_BUTTON_DOWN || e->type==SDL_EVENT_MOUSE_BUTTON_UP) {
+        int target=hit(e->button.x,e->button.y);
+        if(e->type==SDL_EVENT_MOUSE_BUTTON_DOWN) {
+            if(target==OUTSIDE) edit_join(false);
+            else if(e->button.button==SDL_BUTTON_LEFT) {
+                pressed=target;
+                replace_address=false;
+            }
+        } else if(e->button.button==SDL_BUTTON_LEFT) {
+            if(pressed==target && (target==JOIN_BUTTON || target==FORGET_BUTTON))
+                submit_join(target==FORGET_BUTTON);
+            pressed=OUTSIDE;
+        }
+        return true;
+    }
+    return false;
+}
+
 void play_status(const char *text,int progress,bool cancel)
 {
+    if(*text && editing) edit_join(false);
     if(*text && opened) menu(false);
     if(*text) focused=false;
     cancellable=cancel;
@@ -145,6 +256,18 @@ bool play_event(const SDL_Event *e)
         pressed=OUTSIDE;
         focused=false;
         if(opened) menu(false);
+        if(editing) edit_join(false);
+    }
+    if(editing) return join_event(e);
+    if(!opened && !*activity && e->type==SDL_EVENT_KEY_DOWN && !e->key.repeat &&
+       e->key.key==SDLK_J && (e->key.mod&(SDL_KMOD_CTRL|SDL_KMOD_GUI))) {
+        edit_join(true);
+        return true;
+    }
+    if(e->type==SDL_EVENT_MOUSE_BUTTON_DOWN && e->button.button==SDL_BUTTON_RIGHT &&
+       hit(e->button.x,e->button.y)==SIGN) {
+        edit_join(true);
+        return true;
     }
     if(opened && e->type==SDL_EVENT_TEXT_INPUT) {
         size_t n=SDL_strlen(query);
@@ -170,11 +293,11 @@ bool play_event(const SDL_Event *e)
             return true;
         }
         if(*activity) {
-            if(key==SDLK_ESCAPE && cancellable && !e->key.repeat) requested=true;
+            if(key==SDLK_ESCAPE && cancellable && !e->key.repeat) requested=PLAY_STANDARD;
             return false;
         }
         if(!focused && key==SDLK_RETURN && !e->key.repeat) {
-            requested=true;
+            requested=PLAY_STANDARD;
             return true;
         }
         if(key==SDLK_TAB) {
@@ -200,14 +323,17 @@ bool play_event(const SDL_Event *e)
         pressed=OUTSIDE;
         if(start==target) {
             if(*activity) {
-                if(target==SWITCH && cancellable) requested=true;
+                if(target==SWITCH && cancellable) requested=PLAY_STANDARD;
+            } else if(target==SIGN) {
+                if(valid_server_address(saved_server())) requested=PLAY_JOIN;
+                else edit_join(true);
             } else if(target==SWITCH) menu(!opened);
             else if(target>=FIRST_ROW) {
                 selected=target-FIRST_ROW;
                 menu(false);
             } else if(target==PLAY_FACE) {
                 if(opened) menu(false);
-                else requested=true;
+                else requested=PLAY_STANDARD;
             }
         }
         return start!=OUTSIDE;
@@ -330,6 +456,67 @@ static void draw_menu(SDL_Renderer *r,SDL_Texture *logo,float x,float end,float 
         text_left(r,subtitle,left+66*s,row+39*s,.46f*s,true);
     }
 }
+static SDL_Texture *join_label(SDL_Renderer *r,int id,const char *text)
+{
+    if(SDL_strcmp(join_text[id].text,text)) {
+        SDL_DestroyTexture(join_text[id].texture);
+        join_text[id].texture=label(r,search_font,text);
+        SDL_strlcpy(join_text[id].text,text,sizeof join_text[id].text);
+    }
+    return join_text[id].texture;
+}
+
+static void draw_join(SDL_Renderer *r,float density,float s,int hover)
+{
+    SDL_FRect b=sign_bounds();
+    float width=336*s,mid=SDL_max(width/2+10*s,(b.x+b.w/2)*density);
+    float x=mid-width/2,y=b.y*density-158*s;
+    char title[320];
+    if(!editing) {
+        if(*saved_server()) SDL_snprintf(title,sizeof title,"%s    |    Right-click to edit",saved_server());
+        else SDL_strlcpy(title,"Set a server for Quick Join",sizeof title);
+        SDL_Texture *tip=join_label(r,SIGN_HINT,title);
+        if(!tip) return;
+        float size=SDL_min(.5f*s,(width-24*s)/tip->w);
+        float w=tip->w*size+20*s;
+        block(r,mid-w/2,y+112*s,w,28*s,0x100b12,225);
+        centered(r,tip,mid,y+126*s,size);
+        return;
+    }
+    hits[JOIN_PANEL]=(SDL_FRect){x/density,y/density,width/density,142*s/density};
+    block(r,x-2*s,y-2*s,width+4*s,147*s,0x0d080e,255);
+    block(r,x,y,width,142*s,0x21161f,255);
+    block(r,x,y,width,2*s,0xff4847,255);
+    SDL_snprintf(title,sizeof title,"Quick Join    /    Minecraft %s",selected_version());
+    SDL_Texture *heading=join_label(r,JOIN_TITLE,title);
+    if(heading) text_left(r,heading,x+14*s,y+21*s,.57f*s,false);
+    block(r,x+14*s,y+39*s,width-28*s,34*s,0x0d0b10,255);
+    SDL_Texture *field=join_label(r,JOIN_FIELD,*address?address:"play.example.com:25565");
+    if(field) {
+        float size=.51f*s,limit=(width-50*s)/size;
+        float start=SDL_max(0.f,field->w-limit),len=(field->w-start)*size;
+        float left=x+24*s;
+        if(replace_address && *address) block(r,left,y+44*s,len,24*s,0x973543,200);
+        Uint8 shade=*address?255:154;
+        SDL_SetTextureColorMod(field,shade,shade,shade);
+        SDL_RenderTexture(r,field,&(SDL_FRect){start,0,field->w-start,field->h},
+            &(SDL_FRect){left,y+56*s-field->h*size/2,len,field->h*size});
+        if(!replace_address && (SDL_GetTicks()/550)%2==0)
+            block(r,left+(*address?len:0),y+47*s,SDL_max(1.f,s),18*s,0xff8480,255);
+    }
+    SDL_Texture *hint_text=join_label(r,JOIN_HINT,join_error?join_error:"Enter to save and join    /    Esc to cancel");
+    if(hint_text) text_left(r,hint_text,x+14*s,y+88*s,SDL_min(.45f*s,(width-28*s)/hint_text->w),!join_error);
+    for(int i=JOIN_BUTTON;i<=FORGET_BUTTON;i++) {
+        bool join=i==JOIN_BUTTON;
+        float left=x+(join?222:14)*s;
+        hits[i]=(SDL_FRect){left/density,(y+103*s)/density,100*s/density,29*s/density};
+        if(!join && !*saved_server()) { hits[i]=(SDL_FRect){0}; continue; }
+        block(r,left,y+103*s,100*s,29*s,join?(hover==i?0xbe303d:0x912231):(hover==i?0x57414d:0x372b34),255);
+        SDL_Texture *t=join_label(r,join?JOIN_LABEL:FORGET_LABEL,join?"Join":"Forget");
+        if(t) centered(r,t,left+50*s,y+117*s,.5f*s);
+    }
+}
+
 void draw_play(SDL_Renderer *r,float scale,SDL_Texture *logo)
 {
 
@@ -380,4 +567,5 @@ void draw_play(SDL_Renderer *r,float scale,SDL_Texture *logo)
         block(r,seam+right.w*.31f,y+h-5*px,right.w*.38f,px,0xffe6dc,255);
     }
     if(opened) draw_menu(r,logo,x,end,y,h,density);
+    if(editing || hover==SIGN) draw_join(r,density,SDL_max(.82f,unit),hover);
 }

@@ -1,6 +1,6 @@
 #pragma once
 #include <SDL3/SDL.h>
-enum { WIDTH_PX, HEIGHT_PX, MEMORY, JVM, GAME_ARGS, ENV_VARS, PRE, WRAPPER, POST, J8_PATH, J25_PATH, FIELD_COUNT };
+enum { WIDTH_PX, HEIGHT_PX, MEMORY, JVM, GAME_ARGS, ENV_VARS, PRE, WRAPPER, POST, J8_PATH, J25_PATH, SERVER_18, SERVER_26, FIELD_COUNT };
 typedef struct {
     bool discord,maximized,tray,close,fullscreen;
     int accent,gpu;

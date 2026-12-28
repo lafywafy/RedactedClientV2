@@ -4,6 +4,7 @@
 typedef enum { PREPARING, LIBRARIES, ASSETS, JAVA, STARTING } InstallStage;
 typedef struct {
     const char *version;
+    char server[260];
     bool runtime_only;
     char java_home[1024];
     SDL_AtomicInt cancel,done,stage,count,total;
@@ -13,6 +14,7 @@ typedef struct {
 } Installation;
 
 int SDLCALL prepare_game(void *data);
+bool valid_server_address(const char *address);
 bool start_game(Installation *game,const Account *account);
 void poll_game(SDL_Window *window);
 bool game_running(void);

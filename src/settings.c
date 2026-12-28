@@ -19,7 +19,7 @@ Uint32 tint(Uint32 c,int theme) {
     }
     return out;
 }
-static const char *keys[]={"width","height","memoryMB","jvm","arguments","environment","preLaunch","wrapper","postExit","java8","java25"};
+static const char *keys[]={"width","height","memoryMB","jvm","arguments","environment","preLaunch","wrapper","postExit","java8","java25","server18","server26"};
 void defaults(Preferences *p,SDL_Window *w) {
     *p=(Preferences){.discord=true,.fullscreen=true};
     const SDL_DisplayMode *mode=SDL_GetDesktopDisplayMode(w?SDL_GetDisplayForWindow(w):SDL_GetPrimaryDisplay());

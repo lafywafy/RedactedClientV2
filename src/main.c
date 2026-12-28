@@ -58,12 +58,12 @@ static bool draw(SDL_Renderer *r, SDL_Texture *pines, float time)
     }
     if (!SDL_RenderTexture(r,pines,NULL,NULL)) return false;
     int count=SDL_clamp(w*h/3750,16,320);
+    Uint32 particle=tint(0xffe5f2,prefs.accent);
     for (int i=0;i<count;i++) {
         Mote m=dust[i];
         float x=m.x*w+7*SDL_sinf(time*.35f+m.phase);
         float y=SDL_fmodf(m.y*(h+8)+time*m.speed,h+8)-4;
         SDL_FRect pixel={SDL_roundf(x),SDL_roundf(y),m.size,m.size};
-        Uint32 particle=tint(0xffe5f2,prefs.accent);
         SDL_SetRenderDrawColor(r,particle>>16,particle>>8,particle,72+42*(m.size-2));
         SDL_RenderFillRect(r,&pixel);
     }

@@ -43,6 +43,15 @@ static int check_clearing(SDL_Renderer *r)
     SDL_Color wardrobe;
     CHECK(sample(r,9,121,&wardrobe));
     CHECK(wardrobe.r==caps[0].r && wardrobe.g==caps[0].g && wardrobe.b==caps[0].b);
+    // At one screen pixel per texel, sample the sign rim and the cat's scarf.
+    for(int i=0;i<THEMES;i++) {
+        draw_home_details(r,320,160,122,i,1);
+        SDL_Color rim,scarf;
+        CHECK(sample(r,40,81,&rim) && sample(r,266,107,&scarf));
+        if(i==0) CHECK(rim.r>rim.b && scarf.r>scarf.b);
+        if(i==5) CHECK(rim.b>rim.r && scarf.b>scarf.r);
+        if(i==8) CHECK(rim.r==rim.g && rim.g==rim.b && scarf.r==scarf.g && scarf.g==scarf.b);
+    }
     return 0;
 }
 
@@ -77,9 +86,7 @@ int main(void)
     SDL_FillSurfaceRect(base,NULL,SDL_MapSurfaceRGB(base,0,255,0));
     skin=SDL_CreateTextureFromSurface(r,base);
     SDL_DestroySurface(base);
-    skin_name=caption(r,"Default",34);
-    title[WARDROBE]=caption(r,"Wardrobe",52);
-    CHECK(skin && skin_name && title[WARDROBE]);
+    CHECK(skin);
     // The verified Java name must work even without a downloaded skin.
     Account missing={.name="Java_User42"};
     apply_profile(r,&missing);
@@ -98,8 +105,9 @@ int main(void)
         a.skin_png=SDL_GetPointerProperty(SDL_GetIOProperties(stream),SDL_PROP_IOSTREAM_DYNAMIC_MEMORY_POINTER,NULL);
         CHECK(a.skin_png);
         apply_profile(r,&a);
+        wardrobe_profile_changed();
         SDL_CloseIO(stream);
-        CHECK(profile_skin && profile_name && slim_arms==(height==64));
+        CHECK(profile_skin && slim_arms==(height==64));
         account=true;
         for(int signed_in=1;signed_in>=0;signed_in--) {
             for(int tab=WARDROBE;tab<=HOME;tab++) {
@@ -107,9 +115,9 @@ int main(void)
                 SDL_SetRenderDrawColor(r,0,0,0,255);
                 SDL_RenderClear(r);
                 draw_page(r,800,480,0);
-                int span=tag_width(r,tab==HOME?400:208);
+                int span=tag_width(r,tab==HOME?400:196);
                 CHECK(signed_in ? span>200 : span==81);
-                SDL_Rect rect={tab==HOME?400:208,220,1,1};
+                SDL_Rect rect={tab==HOME?400:196,220,1,1};
                 SDL_Surface *pixel=SDL_RenderReadPixels(r,&rect);
                 Uint8 red,green,blue,alpha;
                 CHECK(pixel && SDL_ReadSurfacePixel(pixel,0,0,&red,&green,&blue,&alpha));
@@ -117,13 +125,12 @@ int main(void)
                 SDL_DestroySurface(pixel);
             }
             if(signed_in) login(w);
-            CHECK(!profile_skin && !profile_name && !slim_arms);
+            CHECK(!profile_skin && !slim_arms);
         }
     }
     destroy_clearing();
     destroy_nametags();
-    SDL_DestroyTexture(skin_name);
-    SDL_DestroyTexture(title[WARDROBE]);
+    wardrobe_destroy();
     SDL_DestroyTexture(skin);
     SDL_DestroyRenderer(r);
     SDL_DestroyWindow(w);

@@ -55,8 +55,21 @@ static cJSON *request(Account *a,const char *url,const char *body,const char *to
     return cJSON_Parse(mode==4?"{}":"{\"name\":\"Player\",\"id\":\"1234567890abcdef1234567890abcdef\"}");
 }
 
+static cJSON *post_skin(Account *a) {
+    CHECK(!strcmp(a->token,"test"));
+    return cJSON_Parse("{\"id\":\"profile1\",\"skins\":[{\"state\":\"ACTIVE\","
+        "\"variant\":\"SLIM\",\"url\":\"https://textures.minecraft.net/texture/123abc\"}]}");
+}
+
 int main(void) {
     CHECK(auth_init());
+    Account upload={.token="test",.id="profile1",.slim=true,.skin_png="mock",.skin_size=4,.expires=UINT64_MAX};
+    CHECK(!upload_skin(&upload) && !upload.error && SDL_GetAtomicInt(&upload.done));
+    upload.slim=false;
+    CHECK(upload_skin(&upload) && upload.error);
+    upload.slim=true;
+    upload.id[0]='x';
+    CHECK(upload_skin(&upload) && upload.error);
     CHECK(valid_id(default_id) && !valid_id("invalid"));
     char proof[45];
     challenge(proof,"dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk");

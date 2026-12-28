@@ -184,7 +184,7 @@ static const char *field(cJSON *json,const char *key) {
     return s && *s ? s : NULL;
 }
 #ifndef AUTH_TEST
-static cJSON *request(Account *a,const char *url,const char *body,const char *token) {
+static cJSON *transfer(Account *a,const char *url,const char *body,const char *token,bool upload) {
     CURL *curl=curl_easy_init();
     if(!curl) return NULL;
     Buffer b={0};
@@ -209,10 +209,22 @@ static cJSON *request(Account *a,const char *url,const char *body,const char *to
 #ifdef _WIN32
     curl_easy_setopt(curl,CURLOPT_SSL_OPTIONS,(long)CURLSSLOPT_NATIVE_CA);
 #endif
-    if(body) curl_easy_setopt(curl,CURLOPT_POSTFIELDS,body);
-    CURLcode result=headers ? curl_easy_perform(curl) : CURLE_OUT_OF_MEMORY;
+    curl_mime *form=NULL;
+    bool ready=headers!=NULL;
+    if(upload) {
+        form=curl_mime_init(curl);
+        curl_mimepart *variant=form?curl_mime_addpart(form):NULL;
+        curl_mimepart *file=form?curl_mime_addpart(form):NULL;
+        ready=ready && variant && file && !curl_mime_name(variant,"variant") &&
+            !curl_mime_data(variant,a->slim?"slim":"classic",CURL_ZERO_TERMINATED) &&
+            !curl_mime_name(file,"file") && !curl_mime_filename(file,"skin.png") &&
+            !curl_mime_type(file,"image/png") && !curl_mime_data(file,a->skin_png,a->skin_size) &&
+            !curl_easy_setopt(curl,CURLOPT_MIMEPOST,form);
+    } else if(body) curl_easy_setopt(curl,CURLOPT_POSTFIELDS,body);
+    CURLcode result=ready ? curl_easy_perform(curl) : CURLE_OUT_OF_MEMORY;
     long http=0;
     curl_easy_getinfo(curl,CURLINFO_RESPONSE_CODE,&http);
+    curl_mime_free(form);
     curl_easy_cleanup(curl);
     curl_slist_free_all(headers);
     discard(bearer);
@@ -220,6 +232,8 @@ static cJSON *request(Account *a,const char *url,const char *body,const char *to
     discard(b.bytes);
     if(result==CURLE_OK && http>=200 && http<300) return json;
     if(result!=CURLE_OK) a->error=curl_easy_strerror(result);
+    else if(upload && http==429) a->error="Too many changes. Wait a minute and try again.";
+    else if(upload && http==401) a->error="Session expired. Sign in again.";
     else if(http==404 && !strcmp(url,API "minecraft/profile")) a->error="Set up your Java Edition profile in the official launcher.";
     else if(http==403 && !strncmp(url,API,strlen(API))) a->error="Minecraft denied access. Check app approval and account permissions.";
     else if(http==401 && strstr(url,"xsts.")) {
@@ -231,8 +245,15 @@ static cJSON *request(Account *a,const char *url,const char *body,const char *to
     cJSON_Delete(json);
     return NULL;
 }
+static cJSON *request(Account *a,const char *url,const char *body,const char *token) {
+    return transfer(a,url,body,token,false);
+}
+static cJSON *post_skin(Account *a) {
+    return transfer(a,API "minecraft/profile/skins",NULL,a->token,true);
+}
 #else
 static cJSON *request(Account *,const char *,const char *,const char *);
+static cJSON *post_skin(Account *);
 #endif
 
 #define TEXTURE_PATH "textures.minecraft.net/texture/"
@@ -254,6 +275,20 @@ static const char *active_skin(cJSON *profile,bool *slim) {
         return hash;
     }
     return NULL;
+}
+
+int SDLCALL upload_skin(void *data) {
+    Account *a=data;
+    a->error="Minecraft could not confirm the skin change.";
+    if(a->token && a->skin_png && a->skin_size && SDL_GetTicks()<a->expires) {
+        cJSON *profile=post_skin(a);
+        const char *id=field(profile,"id");
+        bool slim=false;
+        if(id && !strcmp(id,a->id) && active_skin(profile,&slim) && slim==a->slim) a->error=NULL;
+        cJSON_Delete(profile);
+    }
+    SDL_SetAtomicInt(&a->done,1);
+    return a->error?1:0;
 }
 
 // A fresh handle keeps the Minecraft bearer token off the texture request.

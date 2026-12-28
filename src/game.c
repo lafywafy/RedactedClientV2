@@ -115,6 +115,30 @@ void poll_game(SDL_Window *window) {
     }
 }
 
+// A Java Edition hostname or IPv4 address, optionally followed by a decimal port.
+bool valid_server_address(const char *address) {
+    const char *p=address;
+    int label=0;
+    for(;*p && *p!=':';p++) {
+        if(*p=='.') {
+            if(!label || p[-1]=='-') return false;
+            label=0;
+        } else {
+            if(!SDL_isalnum((unsigned char)*p) && !(*p=='-' && label)) return false;
+            if(++label>63) return false;
+        }
+    }
+    if(!label || p[-1]=='-' || p-address>253) return false;
+    if(!*p) return true;
+    int port=0;
+    const char *digits=++p;
+    for(;*p;p++) {
+        if(*p<'0' || *p>'9' || p-digits>=5) return false;
+        port=port*10+(*p-'0');
+    }
+    return port>0 && port<=65535;
+}
+
 typedef bool (*Spawn)(const char *,const char *const *);
 static bool launch(Installation *g,const Account *a,Spawn spawn) {
     if(child || !a->token || !*a->token || !*a->name || !*a->id || !*a->client_id ||
@@ -177,6 +201,19 @@ static bool launch(Installation *g,const Account *a,Spawn spawn) {
     if(*prefs.field[WIDTH_PX] && *prefs.field[HEIGHT_PX]) {
         args[n++]="--width"; args[n++]=prefs.field[WIDTH_PX];
         args[n++]="--height"; args[n++]=prefs.field[HEIGHT_PX];
+    }
+    char host[sizeof g->server];
+    if(*g->server) {
+        if(!valid_server_address(g->server)) return false;
+        if(legacy) {
+            SDL_strlcpy(host,g->server,sizeof host);
+            char *port=strchr(host,':');
+            if(port) *port++=0;
+            args[n++]="--server"; args[n++]=host;
+            args[n++]="--port"; args[n++]=port?port:"25565";
+        } else {
+            args[n++]="--quickPlayMultiplayer"; args[n++]=g->server;
+        }
     }
     if(!split_args(game,args,&n,255)) return false;
     return spawn(g->instance,args);

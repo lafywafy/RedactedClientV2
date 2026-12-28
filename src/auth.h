@@ -15,5 +15,7 @@ bool auth_init(void);
 void auth_quit(void);
 void auth_clear(Account *a);
 int SDLCALL authenticate(void *data);
+// Uses an isolated job with a copy of the account ID, token and normalized PNG.
+int SDLCALL upload_skin(void *data);
 
 

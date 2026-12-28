@@ -6,6 +6,7 @@ typedef struct {
     SDL_Vertex vertices[72*4];
     int indices[72*6], faces;
     float x,y,scale,sn,cs,time,atlas_height;
+    float yaw_s,yaw_c,pitch_s,pitch_c;
 } Mesh;
 // Only user input changes the shared Home and Wardrobe orientation.
 static float angle=-.43f;
@@ -34,10 +35,11 @@ static Point project(const Mesh *m,Part p,float x,float y,float z)
     float t=m->time,phase=1.55f*t;
     if(p.mirror) x=-x;
     if(!p.y) {
-        float look=.10f+.045f*SDL_sinf(.73f*t)+.018f*SDL_sinf(1.21f*t);
-        float temp=x*SDL_cosf(look)+z*SDL_sinf(look);
-        z=z*SDL_cosf(look)-x*SDL_sinf(look);
-        x=temp;
+        // Rotate both skin layers around the same point inside the head.
+        float depth=z*m->pitch_c-(y-4)*m->pitch_s;
+        y=4+(y-4)*m->pitch_c+z*m->pitch_s;
+        z=depth*m->yaw_c-x*m->yaw_s;
+        x=x*m->yaw_c+depth*m->yaw_s;
     } else if(p.y==8 && p.x) {
         float sign=p.x<0?-1:1;
         float tilt=sign*(.075f+.016f*SDL_sinf(phase));
@@ -101,29 +103,70 @@ float model_scale(int w,int h)
     return SDL_min(h*.64f/32,w*.42f/22);
 }
 
-float draw_model(SDL_Renderer *r,SDL_Texture *skin,bool slim,bool layers,float center,int w,int h,float t)
+static void head_pose(Mesh *m,SDL_Window *window,SDL_Rect viewport,float density,bool follow)
+{
+    static float yaw,pitch,last;
+    float idle=.10f+.045f*SDL_sinf(.73f*m->time)+.018f*SDL_sinf(1.21f*m->time);
+    float target=idle,tilt=0;
+    if(follow && !dragging && SDL_GetMouseFocus()==window && SDL_GetKeyboardFocus()==window) {
+        float x,y;
+        SDL_GetMouseState(&x,&y);
+        float dx=(x*density-viewport.x-m->x)/m->scale;
+        float dy=(y*density-viewport.y-m->y)/m->scale-4;
+        // Ease out when rotated away so the neck never twists behind the body.
+        float weight=SDL_clamp(m->cs*1.6f,0.f,1.f);
+        float turn=SDL_atan2f(dx,38)-SDL_atan2f(m->sn,m->cs);
+        target+=weight*(SDL_clamp(turn,-.78f,.78f)-idle);
+        tilt=weight*SDL_clamp(SDL_atan2f(dy,56),-.24f,.32f);
+    }
+    float ease=1-SDL_expf(-11*SDL_clamp(m->time-last,0.f,.1f));
+    if(!follow || !last) ease=1;
+    last=m->time;
+    yaw+=(target-yaw)*ease;
+    pitch+=(tilt-pitch)*ease;
+    m->yaw_s=SDL_sinf(yaw); m->yaw_c=SDL_cosf(yaw);
+    m->pitch_s=SDL_sinf(pitch); m->pitch_c=SDL_cosf(pitch);
+}
+
+static void draw_body(SDL_Renderer *r,SDL_Texture *skin,bool slim,bool layers,Mesh *m);
+
+void draw_thumbnail(SDL_Renderer *r,SDL_Texture *skin,bool slim,bool layers,SDL_FRect box)
+{
+    float s=SDL_min(box.w/20,box.h/34);
+    Mesh m={.atlas_height=skin->h,.x=box.x+box.w/2,.y=box.y+box.h/2-16*s,.scale=s,
+        .sn=-.34f,.cs=.9404255f,.yaw_c=1,.pitch_c=1};
+    draw_body(r,skin,slim,layers,&m);
+}
+
+float draw_model(SDL_Renderer *r,SDL_Texture *skin,bool slim,bool layers,float center,int w,int h,float t,bool follow)
 {
     float s=model_scale(w,h);
     Mesh m={.atlas_height=skin->h,.x=center,.y=h*.5f-16*s,.scale=s,.sn=SDL_sinf(angle),.cs=SDL_cosf(angle),.time=t};
     SDL_Rect viewport;
     SDL_GetRenderViewport(r,&viewport);
     float density=SDL_GetWindowPixelDensity(SDL_GetRenderWindow(r));
+    head_pose(&m,SDL_GetRenderWindow(r),viewport,density,follow);
     area=(SDL_FRect){(center-10*s)/density,(viewport.y+m.y-s)/density,20*s/density,34*s/density};
+    draw_body(r,skin,slim,layers,&m);
+    return m.y;
+}
+
+static void draw_body(SDL_Renderer *r,SDL_Texture *skin,bool slim,bool layers,Mesh *m)
+{
     // Draw the far limbs first, then the torso and near arm. The head covers the shoulders.
     bool modern=skin->h==64;
     int arm=modern && slim?3:4;
     float offset=4+arm*.5f;
     Part legs[]={{-2,20,4,12,4,0,16,false},{2,20,4,12,4,modern?16:0,modern?48:16,!modern}};
     Part arms[]={{-offset,8,arm,12,4,40,16,false},{offset,8,arm,12,4,modern?32:40,modern?48:16,!modern}};
-    int far=m.sn>0;
+    int far=m->sn>0;
     for(int i=0;i<2;i++) {
         int side=far^i;
-        part(&m,legs[side],0,side?48:32,modern);
+        part(m,legs[side],0,side?48:32,modern);
     }
-    part(&m,arms[far],far?48:40,far?48:32,modern);
-    part(&m,(Part){0,8,8,12,4,16,16,false},16,32,modern);
-    part(&m,arms[1-far],far?40:48,far?32:48,modern);
-    part(&m,(Part){0,0,8,8,8,0,0,false},32,0,layers);
-    SDL_RenderGeometry(r,skin,m.vertices,4*m.faces,m.indices,6*m.faces);
-    return m.y;
+    part(m,arms[far],far?48:40,far?48:32,modern);
+    part(m,(Part){0,8,8,12,4,16,16,false},16,32,modern);
+    part(m,arms[1-far],far?40:48,far?32:48,modern);
+    part(m,(Part){0,0,8,8,8,0,0,false},32,0,layers);
+    SDL_RenderGeometry(r,skin,m->vertices,4*m->faces,m->indices,6*m->faces);
 }

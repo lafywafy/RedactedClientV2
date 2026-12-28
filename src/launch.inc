@@ -17,7 +17,7 @@ static void shutdown_install(void)
     }
 }
 
-static void request_play(SDL_Window *w)
+static void request_play(SDL_Window *w,PlayRequest request)
 {
     if(game_running()) return;
     if(task==JAVA8 || task==JAVA25 || task==CLEAN) {
@@ -32,6 +32,14 @@ static void request_play(SDL_Window *w)
         pending_play=false;
         if(worker) SDL_SetAtomicInt(&session.cancel,1);
         return;
+    }
+    // Keep a Quick Join address tied to this request through asynchronous sign-in.
+    SDL_zero(installation);
+    installation.version=selected_version();
+    if(request==PLAY_JOIN) {
+        const char *server=prefs.field[SDL_strcmp(installation.version,"1.8")?SERVER_26:SERVER_18];
+        if(!valid_server_address(server)) return;
+        SDL_strlcpy(installation.server,server,sizeof installation.server);
     }
     pending_play=true;
     if(!worker && !account) start_account(w);
@@ -53,8 +61,6 @@ static bool update_launch(SDL_Window *w)
             play_status("",-1,false);
             return true;
         }
-        SDL_zero(installation);
-        installation.version=selected_version();
         hook_started=false;
         SDL_strlcpy(installation.java_home,prefs.field[SDL_strcmp(installation.version,"1.8")?J25_PATH:J8_PATH],sizeof installation.java_home);
         SDL_strlcpy(owner,session.id,sizeof owner);

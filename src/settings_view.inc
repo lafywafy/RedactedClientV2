@@ -414,7 +414,7 @@ static float accounts_page(float y,float time,float scale) {
         SDL_SetRenderViewport(canvas,&vp);
         SDL_Rect clip={0,(int)(top*scale)-offset,vp.w,(int)((bottom-top)*scale)};
         SDL_SetRenderClipRect(canvas,&clip);
-        draw_model(canvas,profile_skin?profile_skin:skin,slim_arms,profile_skin!=NULL,center*scale,vp.w,vp.h,time);
+        draw_model(canvas,profile_skin?profile_skin:skin,slim_arms,profile_skin!=NULL,center*scale,vp.w,vp.h,time,false);
         SDL_SetRenderViewport(canvas,NULL);
         SDL_SetRenderScale(canvas,scale,scale);
         SDL_SetRenderClipRect(canvas,&(SDL_Rect){0,(int)top,(int)(right+25),(int)(bottom-top)});
@@ -441,6 +441,9 @@ static float accounts_page(float y,float time,float scale) {
 
 static float history_page(float y) {
     static const char *entries[][6]={
+        {"Wardrobe","Browse seven categories and try on skins in 3D.",
+         "Import a PNG, choose Classic or Slim, and save favorites.",
+         "Equip locally or confirm a public Java skin change."},
         {"Home clearing","Added a pixel-art clearing and a shadow beneath the character.",
          "Glowing mushrooms and the ground around Play follow your accent."},
         {"Settings","Redrew the icons and simplified all seven settings pages.",

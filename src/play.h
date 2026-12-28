@@ -7,5 +7,6 @@ void layout_play(float scene_height);
 void draw_play(SDL_Renderer *renderer,float scale,SDL_Texture *logo);
 bool play_event(const SDL_Event *event);
 const char *selected_version(void);
-bool take_play_request(void);
+typedef enum { PLAY_NONE, PLAY_STANDARD, PLAY_JOIN } PlayRequest;
+PlayRequest take_play_request(void);
 void play_status(const char *text,int progress,bool cancellable);

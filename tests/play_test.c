@@ -1,6 +1,7 @@
 #include "../src/topbar.h"
 #include "../src/inventory.h"
 #include "../src/play.h"
+#include "../src/clearing.h"
 #include <stdio.h>
 #define CHECK(x) do { if(!(x)) {fprintf(stderr,"failed at %d: %s\n",__LINE__,#x);return 1;} } while(0)
 
@@ -123,6 +124,44 @@ int main(void)
     CHECK(key(w,SDLK_RETURN) && !SDL_strcmp(selected_version(),"1.8"));
     CHECK(click(w,388,388,322) && draw_ui(r,640,52,308));
     CHECK(click(w,320,320,262) && !SDL_strcmp(selected_version(),"26.4"));
+    SDL_SetRenderViewport(r,&(SDL_Rect){0,52,640,308});
+    draw_page(r,640,308,1);
+    SDL_SetRenderViewport(r,NULL);
+    SDL_FRect board=sign_bounds();
+    CHECK(board.x>0 && board.x+board.w<320 && board.y>52 && board.y+board.h<310);
+    SDL_Event sign={.type=SDL_EVENT_MOUSE_BUTTON_DOWN};
+    sign.button.button=SDL_BUTTON_LEFT;
+    sign.button.x=board.x+board.w/2;
+    sign.button.y=board.y+board.h/2;
+    CHECK(play_event(&sign));
+    sign.type=SDL_EVENT_MOUSE_BUTTON_UP;
+    CHECK(play_event(&sign) && draw_ui(r,640,52,308));
+    SDL_Event enter;
+    SDL_zero(enter);
+    enter.type=SDL_EVENT_KEY_DOWN;
+    enter.key.key=SDLK_RETURN;
+    search.text.text="bad:70000";
+    CHECK(play_event(&search) && play_event(&enter) && !take_play_request());
+    shortcut.key.key=SDLK_A;
+    CHECK(play_event(&shortcut));
+    search.text.text="play.example.net:25566";
+    CHECK(play_event(&search) && play_event(&enter) && take_play_request()==PLAY_JOIN);
+    read_preferences(&check);
+    CHECK(!SDL_strcmp(check.field[SERVER_26],search.text.text) && !*check.field[SERVER_18]);
+    sign.type=SDL_EVENT_MOUSE_BUTTON_DOWN;
+    CHECK(play_event(&sign));
+    sign.type=SDL_EVENT_MOUSE_BUTTON_UP;
+    CHECK(play_event(&sign) && take_play_request()==PLAY_JOIN);
+    CHECK(play_event(&enter) && take_play_request()==PLAY_STANDARD);
+    sign.type=SDL_EVENT_MOUSE_BUTTON_DOWN;
+    sign.button.button=SDL_BUTTON_RIGHT;
+    CHECK(play_event(&sign) && draw_ui(r,640,52,308));
+    CHECK(key(w,SDLK_ESCAPE) && !take_play_request());
+    shortcut.key.key=SDLK_J;
+    shortcut.key.repeat=false;
+    CHECK(handle_bar_event(w,&shortcut) && SDL_TextInputActive(w));
+    CHECK(draw_ui(r,640,52,308));
+    CHECK(click(w,52,52,182) && !SDL_TextInputActive(w) && !*prefs.field[SERVER_26]);
     destroy_bar();
     SDL_DestroyRenderer(r);
     SDL_DestroyWindow(w);

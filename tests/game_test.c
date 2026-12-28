@@ -15,6 +15,12 @@ static bool inspect(const char *dir,const char *const *args) {
        strcmp(option(args,"--test"),"extra argument")) return false;
     if(strcmp(dir,"Test instance") || strcmp(option(args,"--gameDir"),dir) ||
        strcmp(option(args,"-cp"),"Test jar") || strcmp(option(args,"--accessToken"),"test")) return false;
+    if(calls<=2 && (option(args,"--server") || option(args,"--port") || option(args,"--quickPlayMultiplayer"))) return false;
+    if(calls==3 || calls==4) return !option(args,"--quickPlayMultiplayer") &&
+        option(args,"--server") && !strcmp(option(args,"--server"),"play.example.net") &&
+        option(args,"--port") && !strcmp(option(args,"--port"),calls==3?"24444":"25565");
+    if(calls==5) return !option(args,"--server") && !option(args,"--port") &&
+        option(args,"--quickPlayMultiplayer") && !strcmp(option(args,"--quickPlayMultiplayer"),"127.0.0.1:25566");
     if(calls==1) return !strcmp(option(args,"--version"),"1.8") &&
         option(args,"--userProperties") && !option(args,"--clientId");
     return !strcmp(option(args,"--version"),"26.4") && !option(args,"--userProperties") &&
@@ -39,8 +45,22 @@ int main(void) {
     CHECK(launch(&g,&a,inspect));
     g.version="26.4";
     CHECK(launch(&g,&a,inspect));
+    g.version="1.8";
+    SDL_strlcpy(g.server,"play.example.net:24444",sizeof g.server);
+    CHECK(launch(&g,&a,inspect));
+    SDL_strlcpy(g.server,"play.example.net",sizeof g.server);
+    CHECK(launch(&g,&a,inspect));
+    g.version="26.4";
+    SDL_strlcpy(g.server,"127.0.0.1:25566",sizeof g.server);
+    CHECK(launch(&g,&a,inspect));
+    const char *invalid[]={"hostname:65536","host:0","host:","host:-1","a..b","--test","host --demo","https://example.net"};
+    for(int i=0;i<SDL_arraysize(invalid);i++) {
+        SDL_strlcpy(g.server,invalid[i],sizeof g.server);
+        CHECK(!launch(&g,&a,inspect) && calls==5);
+    }
+    g.server[0]=0;
     a.expires=0;
-    CHECK(!launch(&g,&a,inspect) && calls==2);
+    CHECK(!launch(&g,&a,inspect) && calls==5);
     SDL_strlcpy(data_root,"test-natives/",sizeof data_root);
     CHECK(!start_game(&g,&a));
     char *result=SDL_LoadFile("test-natives/launch-26.4.txt",NULL);

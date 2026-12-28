@@ -58,6 +58,7 @@ static void activate_user(SDL_Window *w,int i) {
     if(!account) remove_user(i);
     account=changed=true;
     apply_profile(SDL_GetRenderer(w),&session);
+    wardrobe_profile_changed();
     SDL_snprintf(status,sizeof status,"%s    Sign out",session.name);
     if(SDL_GetTicks()>=session.renew) start_account(w);
 }

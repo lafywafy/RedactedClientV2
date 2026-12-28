@@ -223,6 +223,21 @@ static const Glyph *lookup(const Glyph *font,unsigned char c)
     return &font[c<128 && font[c].width?c:'?'];
 }
 
+void paint_sign_text(SDL_Surface *surface,int center,int top,const char *label,Uint32 ink)
+{
+    int width=-1;
+    for(const char *s=label;*s;s++) width+=*s==' '?4:lookup(fallback,*s)->width+1;
+    int left=center-width/2;
+    for(const char *s=label;*s;s++) {
+        if(*s==' ') { left+=4; continue; }
+        const Glyph *g=lookup(fallback,*s);
+        for(int y=0;y<9;y++) for(int x=0;x<g->width;x++)
+            if(g->rows[y]&(1<<(g->width-1-x)))
+                SDL_FillSurfaceRect(surface,&(SDL_Rect){left+x,top+y,1,1},ink);
+        left+=g->width+1;
+    }
+}
+
 static SDL_Texture *make_plate(SDL_Renderer *r,const char *name,const Glyph *font)
 {
     int width=1;

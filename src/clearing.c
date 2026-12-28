@@ -1,5 +1,6 @@
 #include "clearing.h"
 #include "settings.h"
+#include "nametag.h"
 
 // The middle of the stage is (0,0), directly between the player's boots.
 // Paint at forest-pixel resolution once, then let SDL scale it with nearest sampling.
@@ -311,9 +312,9 @@ void draw_clearing(SDL_Renderer *r,SDL_FRect scene,float center,float foot,int t
         Cluster m=fungi[i];
         float x=cx+(m.x+.5f)*u,y=cy+(m.y+.5f)*u;
         float size=u*(m.kind==2?1:m.kind==1?.72f:.48f);
-        float pulse=.91f+.09f*SDL_sinf(seconds*1.65f+i*2.7f);
-        halo(r,x,y-9*size,24*size,22*size,(Uint8)(79*pulse));
-        halo(r,x,y,18*size,5*size,(Uint8)(112*pulse));
+        float pulse=.5f+.5f*SDL_sinf(seconds*(1.55f+.13f*(i%4))+i*2.7f);
+        halo(r,x,y-9*size,(21+6*pulse)*size,(19+6*pulse)*size,(Uint8)(42+76*pulse));
+        halo(r,x,y,18*size,5*size,(Uint8)(62+78*pulse));
         if(m.kind && u>1) {
             // A few spores drift above the caps, independent of the forest dust.
             Uint32 spark=tint(0xffbe87,theme);
@@ -329,7 +330,204 @@ void draw_clearing(SDL_Renderer *r,SDL_FRect scene,float center,float foot,int t
     }
 }
 
+// Home uses one small nearest-sampled sheet. Repaint it only on an accent change.
+static SDL_Texture *props;
+static int props_theme=-1;
+static SDL_FRect board;
+SDL_FRect sign_bounds(void) { return board; }
+
+static void fill(SDL_Surface *s,int x,int y,int w,int h,Uint32 rgb) {
+    SDL_FillSurfaceRect(s,&(SDL_Rect){x,y,w,h},0xff000000u|rgb);
+}
+
+static void paint_sign(SDL_Surface *s,int theme) {
+    Uint32 dark=0x1b1018,edge=tint(0xff925e,theme),glow=tint(0xff5346,theme);
+    // Two planks cut to a point, with end grain and metal fasteners.
+    fill(s,30,0,9,44,dark);
+    fill(s,31,1,7,42,0x542a24);
+    fill(s,31,1,1,41,0x9b5738);
+    fill(s,33,1,2,41,0x743c2b);
+    fill(s,36,23,1,10,0x392020);
+    fill(s,31,22,7,4,0x361a1a);
+    fill(s,31,1,7,1,edge);
+    fill(s,31,37,1,5,glow);
+    for(int y=0;y<21;y++) {
+        int d=SDL_abs(y-10),left=d==10?2:d==9?1:0;
+        fill(s,left,y+4,76-d-left,1,dark);
+        if(d>8) continue;
+        fill(s,2,y+4,71-d,1,y<10?0x85422c:0x673020);
+        fill(s,3,y+4,68-d,1,y<10?0x663121:0x50231e);
+        fill(s,72-d,y+4,2,1,y<=10?edge:0x9b5137);
+        fill(s,1,y+4,1,1,0xa35e39);
+    }
+    fill(s,2,5,64,1,edge);
+    fill(s,3,6,59,1,0x9d5736);
+    fill(s,2,14,64,1,0x371919);
+    fill(s,2,15,62,1,0x783c28);
+    fill(s,2,22,63,1,0x8e482c);
+    Uint64 seed=227;
+    for(int i=0;i<36;i++) {
+        int x=4+SDL_rand_r(&seed,51),y=7+SDL_rand_r(&seed,15);
+        fill(s,x,y,2+SDL_rand_r(&seed,8),1,y%2?0x54261d:0x773923);
+    }
+    for(int y=8;y<=19;y+=11) {
+        fill(s,3,y,3,3,dark);
+        fill(s,3,y,2,2,0xa68062);
+        fill(s,3,y,1,1,0xffddb4);
+    }
+    for(int j=-4;j<=4;j++) {
+        fill(s,66-SDL_abs(j),14+j,3,1,glow);
+        fill(s,66-SDL_abs(j),14+j,1,1,edge);
+    }
+    paint_sign_text(s,34,11,"Quick Join",0xff281214);
+    paint_sign_text(s,34,10,"Quick Join",0xff000000u|tint(0xffedcb,theme));
+    // Grass in front of the post ties it into the edge of the clearing.
+    for(int i=0;i<8;i++) {
+        int x=27+2*i,h=2+SDL_rand_r(&seed,4);
+        for(int j=0;j<h;j++) fill(s,x+(i%2?1:-1)*j/2,45-j,2,1,
+            tint(j==h-1?0xc74842:j>1?0x772634:0x40172a,theme));
+    }
+}
+
+static void paint_cat(SDL_Surface *s,int theme) {
+    // A charcoal tuxedo cat with a lit ear rim, cream socks and a knotted scarf.
+    const Uint32 inks[]={0x150f1b,0x241d2c,0x372d40,0x554051,0x826071,
+        0xb69b9c,0xedd4c4,0xfff1de,tint(0xff5346,theme),tint(0xffb073,theme),
+        tint(0x9c2036,theme),tint(0xffebad,theme)};
+    static const char *const cat[]={
+        "...88..............88.....",
+        "...098............890.....",
+        "...0288..........8820.....",
+        "...02838........83210.....",
+        "...029348888888843810.....",
+        "...029822333332228a10.....",
+        "...032222222222222210.....",
+        "..83222222222222222110....",
+        "..82222222222222222110....",
+        "..82220002222220002110....",
+        ".83229b00222229b0021110...",
+        ".8222990022222990021110...",
+        ".8222000225552200021110...",
+        ".8222222677007762221110...",
+        "..82222677755776621110....",
+        "...822267777776661110.....",
+        "....098222666661110.......",
+        ".....09988888888880.......",
+        ".....0888888888aaa00......",
+        "....082aaaaaaa0888210.....",
+        "....082677776208982110....",
+        "....832667766208982110....",
+        "....8222666622088821110...",
+        "....82222662220aaa21110...",
+        "....82222222222222221110..",
+        "....83222212222211111110..",
+        "....83222212222122332110..",
+        "....83222112222123322110..",
+        "....82222112222122221110..",
+        "....82222112222122211110..",
+        "...09666511666515551110...",
+        "...87777617777666655110...",
+        "...0666650666655555100....",
+        "....0000000000000000......"
+    };
+    for(int y=0;y<SDL_arraysize(cat);y++) for(int x=0;cat[y][x];x++) {
+        int c=cat[y][x];
+        if(c!='.') fill(s,80+x,y,1,1,inks[c>='a'?c-'a'+10:c-'0']);
+    }
+    // Closed eyes and curled tail are separate tiles on the same sheet.
+    for(int x=0;x<2;x++) {
+        fill(s,80+7*x,36,5,4,inks[2]);
+        fill(s,81+7*x,38,3,1,inks[0]);
+    }
+    for(int j=0;j<14;j++) {
+        int x=108+SDL_min(j,9),y=29-SDL_max(0,j-6);
+        fill(s,x,y,6,4,inks[0]);
+    }
+    for(int j=0;j<14;j++) {
+        int x=109+SDL_min(j,9),y=30-SDL_max(0,j-6);
+        fill(s,x,y,4,2,inks[j>10?6:j%5>2?1:2]);
+        fill(s,x,y,1,1,inks[j>10?7:3]);
+    }
+}
+
+static SDL_Texture *make_props(SDL_Renderer *r,int theme) {
+    SDL_Surface *s=SDL_CreateSurface(128,48,SDL_PIXELFORMAT_ARGB8888);
+    if(!s) return NULL;
+    SDL_ClearSurface(s,0,0,0,0);
+    paint_sign(s,theme);
+    paint_cat(s,theme);
+    if(theme==8) {
+        for(int y=0;y<s->h;y++) {
+            Uint32 *row=(Uint32 *)((Uint8 *)s->pixels+y*s->pitch);
+            for(int x=0;x<s->w;x++) {
+                Uint32 c=row[x];
+                int gray=(((c>>16)&255)*3+((c>>8)&255)*6+(c&255))/10;
+                row[x]=(c&0xff000000u)|gray*0x010101;
+            }
+        }
+    }
+    SDL_Texture *t=SDL_CreateTextureFromSurface(r,s);
+    SDL_DestroySurface(s);
+    if(t) SDL_SetTextureScaleMode(t,SDL_SCALEMODE_NEAREST);
+    return t;
+}
+
+void draw_fireflies(SDL_Renderer *r,float w,float foot,float u,int theme,float time,int count) {
+    if(!light) return;
+    Uint32 color=tint(0xff673a,theme),core=tint(0xffe6a2,theme);
+    SDL_SetTextureColorMod(light,color>>16,color>>8,color);
+    for(int i=0;i<count;i++) {
+        float phase=i*2.39996f,t=time*(.41f+.04f*(i%4));
+        float distance=36*u+(.08f+(i*29%79)*.01f)*(w*.5f-36*u);
+        float x=w*.5f+(i%2?1:-1)*distance+8*u*SDL_sinf(t+phase);
+        float y=foot*(.25f+.076f*((i/2+i%2*3)%8))+6*u*SDL_sinf(t*1.6f+phase*2);
+        float a=.5f+.5f*SDL_sinf(phase+time*(1.15f+.17f*(i%5)));
+        float radius=(4+4*a)*u;
+        halo(r,x,y,radius,radius,(Uint8)(162*a));
+        float d=SDL_max(1.f,SDL_roundf(u*(i%3?.87f:1.26f)));
+        SDL_SetRenderDrawColor(r,core>>16,core>>8,core,(Uint8)(245*a));
+        SDL_RenderFillRect(r,&(SDL_FRect){SDL_roundf(x-d/2),SDL_roundf(y-d/2),d,d});
+    }
+}
+
+void draw_home_details(SDL_Renderer *r,int w,int h,float foot,int theme,float seconds) {
+    float u=SDL_min(h/160.f,w/310.f);
+    draw_fireflies(r,w,foot,u,theme,seconds,16);
+    if(!props || theme!=props_theme) {
+        SDL_DestroyTexture(props);
+        props=make_props(r,theme);
+        props_theme=theme;
+    }
+    if(!props) return;
+    SDL_Window *window=SDL_GetRenderWindow(r);
+    float density=SDL_GetWindowPixelDensity(window);
+    SDL_Rect vp;
+    SDL_GetRenderViewport(r,&vp);
+    SDL_FRect sign={w*.5f-135*u,foot-46*u,76*u,46*u};
+    board=(SDL_FRect){(vp.x+sign.x)/density,(vp.y+sign.y+4*u)/density,sign.w/density,21*u/density};
+    float mx,my;
+    SDL_GetMouseState(&mx,&my);
+    bool hot=SDL_GetMouseFocus()==window && SDL_PointInRectFloat(&(SDL_FPoint){mx,my},&board);
+    if(hot && light) halo(r,sign.x+35*u,sign.y+14*u,53*u,25*u,100);
+    Uint8 shade=hot?255:224;
+    SDL_SetTextureColorMod(props,shade,shade,shade);
+    SDL_RenderTexture(r,props,&(SDL_FRect){0,0,76,46},&sign);
+    SDL_SetTextureColorMod(props,255,255,255);
+    float x=w*.5f+94*u,y=foot-32*u;
+    SDL_SetRenderDrawColor(r,16,8,19,182);
+    SDL_RenderFillRect(r,&(SDL_FRect){x+u,y+32*u,26*u,2*u});
+    SDL_RenderFillRect(r,&(SDL_FRect){x+4*u,y+34*u,20*u,u});
+    SDL_RenderTextureRotated(r,props,&(SDL_FRect){108,22,15,11},
+        &(SDL_FRect){x+19*u,y+21*u,15*u,11*u},-9+10*SDL_sinf(seconds*1.9f),
+        &(SDL_FPoint){0,9*u},SDL_FLIP_NONE);
+    SDL_RenderTexture(r,props,&(SDL_FRect){80,0,26,34},&(SDL_FRect){x,y,26*u,34*u});
+    if(SDL_fmodf(seconds+1.1f,4.7f)<.16f)
+        SDL_RenderTexture(r,props,&(SDL_FRect){80,36,12,4},&(SDL_FRect){x+5*u,y+9*u,12*u,4*u});
+}
+
 void destroy_clearing(void) {
+    SDL_DestroyTexture(props);
+    props=NULL;
     for(int i=0;i<THEMES;i++) {
         SDL_DestroyTexture(ground[i]);
         ground[i]=NULL;

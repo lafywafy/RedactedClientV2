@@ -7,6 +7,8 @@
 #include "clearing.h"
 #include "nametag.h"
 #include "play.h"
+#include "wardrobe.h"
+#include "skins.h"
 static Account session;
 static SDL_Thread *worker;
 static bool account;
@@ -14,18 +16,17 @@ static bool account;
 static char java_name[sizeof session.name];
 static char status[96]="Microsoft login";
 
-static SDL_Texture *skin,*skin_name,*title[3];
+static SDL_Texture *skin,*shop_title;
 static bool changed;
 
-static SDL_Texture *profile_skin,*profile_name;
+static SDL_Texture *profile_skin;
 static bool slim_arms;
 static SDL_Texture *caption(SDL_Renderer *r,const char *label,int size);
 
 static void reset_skin(void)
 {
     SDL_DestroyTexture(profile_skin);
-    SDL_DestroyTexture(profile_name);
-    profile_skin=profile_name=NULL;
+    profile_skin=NULL;
     slim_arms=false;
 }
 
@@ -33,22 +34,14 @@ static void apply_profile(SDL_Renderer *r,const Account *a)
 {
     reset_skin();
     SDL_strlcpy(java_name,a->name,sizeof java_name);
-    const unsigned char *p=(const unsigned char *)a->skin_png;
-    static const unsigned char header[]={137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,64,0,0,0};
-    if(!p || a->skin_size<24 || SDL_memcmp(p,header,sizeof header) || (p[23]!=32 && p[23]!=64)) return;
-    SDL_IOStream *stream=SDL_IOFromConstMem(p,a->skin_size);
-    if(!stream) return;
-    SDL_Surface *image=IMG_LoadPNG_IO(stream);
-    SDL_CloseIO(stream);
+    SDL_Surface *image=skin_decode(a->skin_png,a->skin_size);
     if(!image) return;
-    if(image->w==64 && image->h==p[23]) profile_skin=SDL_CreateTextureFromSurface(r,image);
+    profile_skin=SDL_CreateTextureFromSurface(r,image);
     SDL_DestroySurface(image);
     if(!profile_skin) return;
     SDL_SetTextureScaleMode(profile_skin,SDL_SCALEMODE_NEAREST);
     SDL_SetTextureBlendMode(profile_skin,SDL_BLENDMODE_BLEND);
     slim_arms=profile_skin->h==64 && a->slim;
-    profile_name=caption(r,a->name,34);
-    if(!profile_name) reset_skin();
 }
 static void stop_account(void)
 {
@@ -58,6 +51,7 @@ static void stop_account(void)
         worker=NULL;
     }
     reset_skin();
+    wardrobe_profile_changed();
     auth_clear(&session);
     java_name[0]=0;
     account=false;
@@ -91,7 +85,7 @@ static void login(SDL_Window *w)
 static void update_account(SDL_Window *w)
 {
     if(!worker) {
-        if(account && SDL_GetTicks()>=session.renew) start_account(w);
+        if(account && !wardrobe_uploading() && SDL_GetTicks()>=session.renew) start_account(w);
         return;
     }
     if(!SDL_GetAtomicInt(&session.done)) return;
@@ -104,6 +98,7 @@ static void update_account(SDL_Window *w)
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,"Microsoft login",message,w);
     } else {
         apply_profile(SDL_GetRenderer(w),&session);
+        wardrobe_profile_changed();
         SDL_snprintf(status,sizeof status,"%s    Sign out",session.name);
         changed=true;
     }
@@ -128,49 +123,33 @@ int current_page(void) { return page; }
 
 void draw_page(SDL_Renderer *r,int w,int h,float time)
 {
-    SDL_Texture *active=profile_skin?profile_skin:skin;
-    // Leave room beneath the feet for the Home controls, including at minimum size.
-    int model_height=page==HOME?(int)(h*.93f):h;
+    int model_height=(int)(h*.93f);
     if(page!=SHOP) {
-        float center=w*(page==HOME?.5f:.26f);
+        SkinPreview active=wardrobe_model(r,skin,profile_skin,slim_arms,*java_name!=0,page==WARDROBE);
+        float center=w*(page==HOME?.5f:.245f);
         float foot=model_height*.5f+16*model_scale(w,model_height);
         draw_clearing(r,(SDL_FRect){0,0,w,h},center,foot,prefs.accent,time);
-        float head=draw_model(r,active,slim_arms,profile_skin!=NULL,center,w,model_height,time);
-        draw_nametag(r,java_name,selected_version(),center,head,w*(page==HOME?.9f:.48f),model_height);
+        if(page==HOME) draw_home_details(r,w,h,foot,prefs.accent,time);
+        else draw_fireflies(r,center*2,foot,SDL_min(h/160.f,w/310.f),prefs.accent,time,8);
+        float head=draw_model(r,active.texture,active.slim,active.layers,center,w,model_height,time,true);
+        draw_nametag(r,java_name,selected_version(),center,head,w*(page==HOME?.9f:.46f),model_height);
+        if(page==WARDROBE) draw_wardrobe(r,w,h,center,worker!=NULL);
+        return;
     }
-    if(page==HOME) return;
     float scale=SDL_min(w/1000.f,h/544.f);
     SDL_FRect panel={14*scale,14*scale,w-28*scale,h-28*scale};
-    if(page==WARDROBE) { panel.x=w*.54f; panel.w=w-panel.x-14*scale; }
     SDL_SetRenderDrawColor(r,20,20,22,165);
     SDL_RenderFillRect(r,&panel);
     SDL_SetRenderDrawColor(r,52,52,56,255);
     SDL_RenderRect(r,&panel);
-    SDL_Texture *t=title[page];
+    SDL_Texture *t=shop_title;
     float tw=t->w*.5f*scale,th=t->h*.5f*scale;
     SDL_FRect d={panel.x+(panel.w-tw)/2,(h-th)/2,tw,th};
-    if(page==WARDROBE) {
-        d.y=panel.y+30*scale;
-        SDL_RenderTexture(r,t,NULL,&d);
-        SDL_FRect row={panel.x+24*scale,panel.y+90*scale,panel.w-48*scale,88*scale};
-        SDL_SetRenderDrawColor(r,41,37,41,235);
-        SDL_RenderFillRect(r,&row);
-        Uint32 stripe_color=tint(0xff353d,prefs.accent);
-        SDL_SetRenderDrawColor(r,stripe_color>>16,stripe_color>>8,stripe_color,255);
-        SDL_RenderRect(r,&row);
-        SDL_FRect stripe={row.x,row.y,4*scale,row.h};
-        SDL_RenderFillRect(r,&stripe);
-        SDL_FRect face={row.x+20*scale,row.y+16*scale,56*scale,56*scale};
-        SDL_FRect src={8,8,8,8};
-        SDL_RenderTexture(r,active,&src,&face);
-        if(profile_skin) {
-            src.x=40;
-            SDL_RenderTexture(r,active,&src,&face);
-        }
-        t=profile_name?profile_name:skin_name;
-        d=(SDL_FRect){row.x+100*scale,row.y+(row.h-t->h*.5f*scale)/2,t->w*.5f*scale,t->h*.5f*scale};
-    }
     SDL_RenderTexture(r,t,NULL,&d);
 }
 
-void select_page(int target) { if(target>=WARDROBE && target<=SHOP) page=target; }
+void select_page(int target) {
+    if(target<WARDROBE || target>SHOP) return;
+    if(page==WARDROBE && target!=WARDROBE) wardrobe_leave();
+    page=target;
+}

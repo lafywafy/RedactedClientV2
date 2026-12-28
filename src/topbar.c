@@ -23,22 +23,12 @@ bool init_bar(SDL_Renderer *r, SDL_Surface *icon)
         labels[i]=caption(r,names[i],i==3?28:29);
         if(!labels[i]) return false;
     }
-    title[WARDROBE]=caption(r,"Wardrobe",52);
-
-    title[SHOP]=caption(r,"Come back later",52);
-    char *file=NULL;
-    if(SDL_asprintf(&file,"%sassets/fallback.png",SDL_GetBasePath())<0) return false;
-    SDL_Surface *source=IMG_Load(file);
-    SDL_free(file);
-    if(!source) return false;
-    // Sample one texel per cell of the enlarged classic skin.
-    SDL_Surface *atlas=SDL_ScaleSurface(source,64,32,SDL_SCALEMODE_NEAREST);
-    SDL_DestroySurface(source);
+    shop_title=caption(r,"Come back later",52);
+    SDL_Surface *atlas=skin_default();
     if(!atlas) return false;
     skin=SDL_CreateTextureFromSurface(r,atlas);
     SDL_DestroySurface(atlas);
-    skin_name=caption(r,"Default",34);
-    if(!skin || !skin_name || !title[0] || !title[2]) return false;
+    if(!skin || !shop_title) return false;
     SDL_SetTextureScaleMode(skin,SDL_SCALEMODE_NEAREST);
     uint32_t bytes=Clay_MinMemorySize();
     arena=SDL_malloc(bytes);
@@ -51,13 +41,13 @@ void destroy_bar(void)
 {
     shutdown_options();
     shutdown_install();
+    wardrobe_destroy();
     stop_account();
     destroy_play();
     destroy_clearing();
     destroy_nametags();
     SDL_DestroyTexture(skin);
-    SDL_DestroyTexture(skin_name);
-    for(int i=0;i<3;i++) SDL_DestroyTexture(title[i]);
+    SDL_DestroyTexture(shop_title);
     SDL_free(arena);
     SDL_DestroyTexture(logo);
     for (int i=0;i<4;i++) SDL_DestroyTexture(labels[i]);
@@ -104,14 +94,16 @@ static void toggle_maximize(SDL_Window *window)
 
 bool handle_bar_event(SDL_Window *window,const SDL_Event *e)
 {
+    if(wardrobe_event(window,e,page==WARDROBE,&session,worker!=NULL)) return true;
     if(options_event(window,e)) return true;
     if(page==HOME && play_event(e)) {
-        if(take_play_request()) request_play(window);
+        PlayRequest request=take_play_request();
+        if(request) request_play(window,request);
         return true;
     }
     if(page!=SHOP && page!=SETTINGS) model_event(e);
     if(e->type==SDL_EVENT_KEY_DOWN && !e->key.repeat) {
-        if(e->key.key==SDLK_ESCAPE) page=HOME;
+        if(e->key.key==SDLK_ESCAPE) select_page(HOME);
         if(e->key.key==SDLK_F11) toggle_maximize(window);
     }
     if(e->type==SDL_EVENT_WINDOW_MAXIMIZED && !(SDL_GetWindowFlags(window)&SDL_WINDOW_FULLSCREEN)) {
@@ -131,9 +123,12 @@ bool handle_bar_event(SDL_Window *window,const SDL_Event *e)
         pressed=NONE;
         if(start==target) {
             if(target==CLOSE) return close_window(window);
-            if(target==LOGO) open_options(window,0);
+            if(target==LOGO && !wardrobe_uploading()) {
+                if(page==WARDROBE) wardrobe_leave();
+                open_options(window,0);
+            }
             if(target>=FIRST_TAB) select_page(target-FIRST_TAB);
-            if(target==LOGIN && !installer) login(window);
+            if(target==LOGIN && !installer && !wardrobe_uploading()) login(window);
             if(target==MINIMIZE) SDL_MinimizeWindow(window);
             if(target==MAXIMIZE) toggle_maximize(window);
         }
@@ -192,6 +187,10 @@ static Clay_RenderCommandArray layout(float w,float h)
 
 bool poll_account(SDL_Window *window)
 {
+    if(wardrobe_poll(&session)) {
+        apply_profile(SDL_GetRenderer(window),&session);
+        changed=true;
+    }
     update_account(window);
     poll_options(window);
     return update_launch(window) || changed;
