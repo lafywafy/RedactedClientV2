@@ -213,7 +213,21 @@ static float general_page(float y) {
     segments(ids,items,2,draft.close,y+row_h/2,compact?215:242);
     y+=row_h;
     divider(y);
-    return toggle(y,RPC,IC_CONTROLLER,"Discord Rich Presence","Share your launcher and game activity on Discord.",draft.discord);
+    y=toggle(y,RPC,IC_CONTROLLER,"Discord Rich Presence","Share your launcher and game activity on Discord.",draft.discord);
+    divider(y);
+    float cy=y+row_h/2,right=left+span;
+    volume_width=SDL_min(220.f,span*.34f);
+    volume_start=right-volume_width-62;
+    row(y,IC_VOLUME,"Forest ambience",compact?"Plays while focused.":"Plays while the launcher is focused.",volume_width+72);
+    bool hot=hitbox(AMBIENCE,volume_start-10,cy-17,volume_width+20,34);
+    float fill=volume_width*draft.ambience/100.f;
+    box(volume_start,cy-3,volume_width,6,3,raised);
+    box(volume_start,cy-3,fill,6,3,accent);
+    box(volume_start+fill-7,cy-7,14,14,7,hot || down==AMBIENCE?0xffffff:ink);
+    char percent[8];
+    SDL_snprintf(percent,sizeof percent,"%d%%",draft.ambience);
+    right_label(percent,right,cy,14,body);
+    return y+row_h;
 }
 static float game_page(float y) {
     float right=left+span;
@@ -404,8 +418,13 @@ static float accounts_page(float y,float time,float scale) {
     float right=left+span;
     float text_y=y+h/2;
     label(*java_name?java_name:"Steve",start,text_y-45,24,ink,right-start,false);
-    label(worker?"Signing in...":account?"Microsoft account":"Signed out",start,text_y-14,14,sub,right-start,false);
-    action(ADD,worker?IC_X:IC_PLUS,worker?"Cancel sign-in":account?"Add Microsoft account":"Sign in with Microsoft",
+    char progress[96]="Signing in...";
+    int wait=worker?SDL_GetAtomicInt(&session.wait_seconds):0;
+    if(worker && session.browser_login) SDL_strlcpy(progress,"Complete sign-in in your browser",sizeof progress);
+    if(worker && SDL_GetAtomicInt(&session.sign_in_approved)) SDL_strlcpy(progress,"Verifying Minecraft profile...",sizeof progress);
+    if(wait) SDL_snprintf(progress,sizeof progress,"Minecraft rate limit. Retrying in %ds",wait);
+    label(worker?progress:account?"Microsoft account":"Signed out",start,text_y-14,14,sub,right-start,false);
+    action(!worker && account_limit()?0:ADD,worker?IC_X:IC_PLUS,worker?"Cancel sign-in":account_limit()?"10 account limit reached":account?"Add Microsoft account":"Sign in with Microsoft",
            start,text_y+39,218,OUTLINE);
     if(y+h>top) {
         SDL_SetRenderScale(canvas,1,1);
@@ -422,16 +441,16 @@ static float accounts_page(float y,float time,float scale) {
         label("Drag to rotate",center-31,y+h-10,12,sub,104,false);
     }
     y+=h+28;
-    if((account && !worker) || parked_count) y=group("Signed in this session",y);
+    if((account && !worker) || parked_count) y=group("Microsoft accounts",y);
     if(account && !worker) {
         divider(y);
-        row(y,IC_PERSON,java_name,"Active account",120);
+        row(y,IC_PERSON,java_name,session.temporary?"Active - Session only":"Active account",120);
         action(SIGN_OUT,IC_NONE,"Sign out",right-90,y+row_h/2,90,OUTLINE);
         y+=row_h;
     }
     for(int i=0;i<parked_count;i++) {
         divider(y);
-        row(y,IC_PERSON,parked[i].name,"Microsoft",190);
+        row(y,IC_PERSON,parked[i].name,parked[i].token?"Microsoft":"Saved login",190);
         action(SWITCH_USER+i,IC_NONE,"Switch",right-185,y+row_h/2,85,PLAIN);
         action(REMOVE_USER+i,IC_NONE,"Sign out",right-90,y+row_h/2,90,OUTLINE);
         y+=row_h;
@@ -450,7 +469,7 @@ static float history_page(float y) {
          "Added window behavior, Discord Rich Presence and twelve Home accents.",
          "Added Java detection, installation and storage cleanup.",
          "Added memory, arguments, commands and GPU preferences.",
-         "Switch Microsoft accounts during a session."},
+         "Remember Microsoft accounts using secure system storage."},
         {"Minecraft launch","Added Play for 1.8 and 26.4 with Java 8 and Java 25.",
          "Added verified downloads, progress, cancellation and separate instances."},
         {"Home and versions","Added a searchable version menu with the launcher logo.",
@@ -561,6 +580,7 @@ void draw_options(SDL_Renderer *r,SDL_Texture *trees,int width,int h,int bar,flo
     top=SDL_roundf(base_y+(short_window?54:compact?68:90));
     bottom=SDL_roundf(height-(short_window?50:compact?60:76));
     row_h=short_window?65:compact?(section==GENERAL?77:68):section==GENERAL?88:76;
+    if(short_window && section==GENERAL) row_h=SDL_min(row_h,SDL_floorf((bottom-top-8)/5));
     nhits=0;
     accent=tint(0xff4851,draft.accent);
     box(0,base_y,w,height-base_y+1,0,paper);

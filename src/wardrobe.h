@@ -11,3 +11,6 @@ bool wardrobe_uploading(void);
 void wardrobe_profile_changed(void);
 void wardrobe_leave(void);
 void wardrobe_destroy(void);
+bool wardrobe_capes(const Account *session);
+SDL_Texture *wardrobe_cape(bool preview);
+bool wardrobe_cape_preview(void);

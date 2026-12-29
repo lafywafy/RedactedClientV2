@@ -259,6 +259,67 @@ static void confirmation(float x,float w,float h)
     button(YES,remove?"Remove":"Equip",-1,x+width-130,y+124,110,40,true);
 }
 
+static void cape_gallery(float x,float w,float h,float center,bool busy)
+{
+    if(!signed_in || busy || !capes.loaded || !capes.count) {
+        float y=(h+114)*.5f;
+        icon(CAPES,x+w/2,y-35,45,soft);
+        const char *status=busy?"Waiting for Microsoft sign-in...":!signed_in?
+            "Sign in to see your Minecraft capes.":!capes.loaded?"Loading capes...":"No capes on this Java profile.";
+        text(status,x,y+18,w,16,sub,true);
+        return;
+    }
+    float top=133,bottom=h-67,gap=10,area=bottom-top;
+    int total_rows=capes.count/3+1;
+    capes.rows=SDL_min(total_rows,SDL_clamp((int)((area+gap)/151),1,4));
+    int max_row=total_rows-capes.rows;
+    capes.first=SDL_clamp(capes.first,0,max_row);
+    float cw=(w-gap*2-(max_row?20:0))/3;
+    float ch=SDL_min(223.f,(area+gap)/capes.rows-gap);
+    for(int k=0;k<capes.rows*3;k++) {
+        int index=capes.first*3+k;
+        if(index>capes.count) break;
+        float xx=x+(k%3)*(cw+gap),yy=top+(k/3)*(ch+gap);
+        bool selected=index==capes.selected;
+        bool hot=control(CAPE_TILE+index,xx,yy,cw,ch);
+        float edge=selected?2:1;
+        box(xx,yy,cw,ch,selected?accent:hot?0x67636f:line);
+        box(xx+edge,yy+edge,cw-2*edge,ch-2*edge,0x1c1b22);
+        rect(xx+edge,yy+edge+2,cw-2*edge,ch-38,accent,selected?26:hot?17:6);
+        SDL_Texture *cape=index?capes.textures[index-1]:NULL;
+        if(cape) {
+            float size=SDL_floorf(SDL_min((ch-55)/16,(cw-28)/10)*scale);
+            float unit=cape->w/64.f;
+            SDL_FRect src={12*unit,unit,10*unit,16*unit};
+            SDL_FRect dst={SDL_roundf((xx+cw/2)*scale-5*size),
+                SDL_roundf((yy+(ch-36)/2)*scale-8*size),10*size,16*size};
+            SDL_RenderTexture(renderer,cape,&src,&dst);
+        } else icon(index?CAPES:CROSS,xx+cw/2,yy+(ch-36)/2,34,dim);
+        if(index==capes.active) {
+            box(xx+8,yy+8,21,21,accent);
+            icon(CHECK,xx+18.5f,yy+19,13,contrast);
+        }
+        text(index?capes.items[index-1].name:"No cape",xx+8,yy+ch-18,cw-16,15,selected?white:sub,true);
+    }
+    if(max_row) {
+        bool up=control(CAPE_PREV,x+w-18,top,18,28);
+        bool down=control(CAPE_NEXT,x+w-18,bottom-28,18,28);
+        icon(UP,x+w-9,top+14,13,up?white:sub);
+        icon(DOWN,x+w-9,bottom-14,13,down?white:sub);
+        float track=area-60,thumb=track*capes.rows/total_rows;
+        rect(x+w-11,top+30,4,track,line,255);
+        rect(x+w-11,top+30+(track-thumb)*capes.first/max_row,4,thumb,accent,255);
+    }
+    bool applied=capes.selected==capes.active;
+    bool enabled=!applied && !uploader;
+    button(enabled?CAPE_EQUIP:0,uploader?"Updating...":applied?"Equipped":capes.selected?"Equip cape":"Remove cape",
+        applied?CHECK:-1,center/scale-81,.877f*h-21,162,42,enabled);
+    rect(x,h-55,w,1,line,255);
+    bool notice=SDL_GetTicks()<until;
+    text(uploader?"Updating your Minecraft profile...":notice?message:"Equipping changes your Minecraft Java cape.",
+        x,h-28,w,13,notice?soft:sub,false);
+}
+
 void draw_wardrobe(SDL_Renderer *r,int w,int h,float center,bool busy)
 {
     if(!lib.count) return;
@@ -301,6 +362,8 @@ void draw_wardrobe(SDL_Renderer *r,int w,int h,float center,bool busy)
         button(enabled?EQUIP:0,uploader?"Updating...":applied?"Equipped":"Equip skin",
             applied?CHECK:-1,center/scale-81,y-21,162,42,enabled);
         if(dialog) confirmation(left,span,height);
+    } else if(category==CAPES) {
+        cape_gallery(x,inner,height,center,busy);
     } else {
         float y=(height+114)*.5f;
         icon(category,x+inner/2,y-46,45,soft);

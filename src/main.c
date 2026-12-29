@@ -1,3 +1,4 @@
+#include "play.h"
 #include "topbar.h"
 #include "auth.h"
 #include "settings.h"
@@ -113,6 +114,10 @@ int main(int argc,char **argv)
         launcher_icon=icon;
     }
     load_settings(window);
+    if(!preview) {
+        enable_server_icons();
+        restore_accounts(window);
+    }
     // Preview a palette without writing to the user's settings.
     if(preview && argc>3) for(int i=0;i<THEMES;i++)
         if(!SDL_strcasecmp(argv[argc-1],themes[i])) prefs.accent=i;
@@ -143,6 +148,8 @@ int main(int argc,char **argv)
         if(!preview) desktop_tick(window);
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
+            if(e.type==SDL_EVENT_WINDOW_FOCUS_LOST || e.type==SDL_EVENT_WINDOW_MINIMIZED ||
+               e.type==SDL_EVENT_WINDOW_HIDDEN) update_ambience(false,launcher_volume());
             if(e.type==SDL_EVENT_WINDOW_CLOSE_REQUESTED && close_window(window)) continue;
             if (!handle_bar_event(window,&e) || e.type==SDL_EVENT_QUIT || e.type==SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
                 result=0;
@@ -155,6 +162,7 @@ int main(int argc,char **argv)
         SDL_WindowFlags flags=SDL_GetWindowFlags(window);
         bool minimized=(flags&(SDL_WINDOW_MINIMIZED|SDL_WINDOW_HIDDEN))!=0;
         bool active=!minimized && (flags&SDL_WINDOW_INPUT_FOCUS);
+        if(!preview) update_ambience(active,launcher_volume());
         Uint64 now=SDL_GetTicksNS();
         if (!active) last=0;
         if (!preview && (minimized || (!active && !dirty))) {
@@ -181,6 +189,7 @@ int main(int argc,char **argv)
         if (!SDL_RenderPresent(renderer)) goto done;
     }
 done:
+    stop_ambience();
     if (result) SDL_Log("Launcher error: %s",SDL_GetError());
     if (window && !preview) SDL_SetWindowHitTest(window,NULL,NULL);
     restore_gpu();

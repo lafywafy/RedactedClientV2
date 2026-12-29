@@ -3,7 +3,7 @@
 #include <string.h>
 #include <stdlib.h>
 
-Preferences prefs={.fullscreen=true,.discord=true};
+Preferences prefs={.fullscreen=true,.discord=true,.ambience=30};
 char data_root[1024];
 const char *themes[]={"Red","Orange","Gold","Green","Cyan","Blue","Violet","Pink","Black & white","Mint","Lavender","Ice"};
 static const Uint32 palette[]={0xff353d,0xff8435,0xffcc35,0x35ff83,0x35e4ff,0x357bff,0x9e35ff,0xff359e,0xffffff,0x4af5c3,0xba9aff,0xabeaff};
@@ -21,7 +21,7 @@ Uint32 tint(Uint32 c,int theme) {
 }
 static const char *keys[]={"width","height","memoryMB","jvm","arguments","environment","preLaunch","wrapper","postExit","java8","java25","server18","server26"};
 void defaults(Preferences *p,SDL_Window *w) {
-    *p=(Preferences){.discord=true,.fullscreen=true};
+    *p=(Preferences){.discord=true,.fullscreen=true,.ambience=30};
     const SDL_DisplayMode *mode=SDL_GetDesktopDisplayMode(w?SDL_GetDisplayForWindow(w):SDL_GetPrimaryDisplay());
     SDL_snprintf(p->field[WIDTH_PX],1024,"%d",mode?mode->w:1280);
     SDL_snprintf(p->field[HEIGHT_PX],1024,"%d",mode?mode->h:720);
@@ -50,6 +50,8 @@ void read_preferences(Preferences *p) {
     if(cJSON_IsNumber(v) && v->valueint>=0 && v->valueint<THEMES) p->accent=v->valueint;
     v=cJSON_GetObjectItem(j,"gpu");
     if(cJSON_IsNumber(v) && v->valueint>=0 && v->valueint<3) p->gpu=v->valueint;
+    v=cJSON_GetObjectItem(j,"ambience");
+    if(cJSON_IsNumber(v)) p->ambience=SDL_clamp(v->valueint,0,100);
     for(int i=0;i<FIELD_COUNT;i++) {
         v=cJSON_GetObjectItem(j,keys[i]);
         if(cJSON_IsString(v)) SDL_strlcpy(p->field[i],v->valuestring,1024);
@@ -64,6 +66,7 @@ bool save_settings(const Preferences *p) {
     WRITE_BOOL(discord); WRITE_BOOL(maximized); WRITE_BOOL(tray); WRITE_BOOL(close); WRITE_BOOL(fullscreen);
     cJSON_AddNumberToObject(j,"accent",p->accent);
     cJSON_AddNumberToObject(j,"gpu",p->gpu);
+    cJSON_AddNumberToObject(j,"ambience",p->ambience);
     for(int i=0;i<FIELD_COUNT;i++) cJSON_AddStringToObject(j,keys[i],p->field[i]);
     char *raw=cJSON_Print(j);
     cJSON_Delete(j);

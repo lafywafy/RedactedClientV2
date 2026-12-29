@@ -31,6 +31,8 @@ static void tell(const char *text)
     until=SDL_GetTicks()+5000;
 }
 
+#include "wardrobe_capes.inc"
+
 static void focus_search(bool enable)
 {
     if(enable==searching) return;
@@ -108,6 +110,7 @@ static SDL_Texture *texture(int index)
 static bool reset_selection=true;
 void wardrobe_profile_changed(void)
 {
+    clear_capes();
     reset_selection=true;
     transient=-1;
     dialog=NONE;
@@ -199,6 +202,10 @@ bool wardrobe_poll(Account *session)
     if(!uploader || !SDL_GetAtomicInt(&upload.done)) return false;
     SDL_WaitThread(uploader,NULL);
     uploader=NULL;
+    if(changing_cape) {
+        finish_cape(session);
+        return false;
+    }
     bool ok=!upload.error && !SDL_strcmp(session->id,upload.id);
     if(ok) {
         SDL_free(session->skin_png);
@@ -256,6 +263,8 @@ static void activate(int id,Account *session,bool busy)
             reveal();
             tell("Removed from the library.");
         }
+    } else if(id>=CAPE_TILE) {
+        select_cape(id-CAPE_TILE);
     } else if(id>=TILE) {
         int index=(id-TILE)/2;
         if(index>=lib.count) return;
@@ -270,8 +279,12 @@ static void activate(int id,Account *session,bool busy)
         } else select_skin(index);
     } else if(id>=CATEGORY) {
         category=id-CATEGORY;
+        if(category==CAPES) select_cape(capes.active);
         until=0;
-    } else if(id==IMPORT) browse();
+    } else if(id==CAPE_EQUIP) publish_cape(session,busy);
+    else if(id==CAPE_PREV) capes.first=SDL_max(0,capes.first-1);
+    else if(id==CAPE_NEXT) capes.first=SDL_min(capes.first+1,SDL_max(0,capes.count/3-capes.rows+1));
+    else if(id==IMPORT) browse();
     else if(id==SAVE_COPY && chosen==SKIN_PROFILE && !busy) {
         SDL_Surface *s=skin_decode(session->skin_png,session->skin_size);
         imported(skins_copy(&lib,s,session->name,selected_slim));
@@ -315,7 +328,7 @@ static void append_query(const char *text)
 bool wardrobe_event(SDL_Window *w,const SDL_Event *e,bool active,Account *session,bool busy)
 {
     if(file_event && e->type==file_event) {
-        if(active && !uploader && !dialog) {
+        if(active && category==SKINS && !uploader && !dialog) {
             if(e->user.data1) imported(skins_import(&lib,e->user.data1));
             else tell("Could not open the file picker.");
         }
@@ -325,7 +338,7 @@ bool wardrobe_event(SDL_Window *w,const SDL_Event *e,bool active,Account *sessio
     if(!active || !lib.count || reset_selection) return false;
     if(e->type==SDL_EVENT_WINDOW_FOCUS_LOST) { pressed=0; focus_search(false); }
     if(uploader) return false;
-    if(e->type==SDL_EVENT_DROP_FILE && !dialog && e->drop.data) {
+    if(e->type==SDL_EVENT_DROP_FILE && category==SKINS && !dialog && e->drop.data) {
         imported(skins_import(&lib,e->drop.data));
         return true;
     }
@@ -342,6 +355,10 @@ bool wardrobe_event(SDL_Window *w,const SDL_Event *e,bool active,Account *sessio
         if(start && start==target) activate(target,session,busy);
         else if(!start && dialog) dialog=NONE;
         return start!=0;
+    }
+    if(e->type==SDL_EVENT_MOUSE_WHEEL && category==CAPES && capes.count) {
+        activate(e->wheel.y>0?CAPE_PREV:CAPE_NEXT,session,busy);
+        return true;
     }
     if(e->type==SDL_EVENT_MOUSE_WHEEL && !category && !dialog) {
         activate(e->wheel.y>0?PREV:NEXT,session,busy);
@@ -362,6 +379,13 @@ bool wardrobe_event(SDL_Window *w,const SDL_Event *e,bool active,Account *sessio
     if(key==SDLK_TAB) {
         int step=(e->key.mod&SDL_KMOD_SHIFT)?CATEGORIES-1:1;
         activate(CATEGORY+(category+step)%CATEGORIES,session,busy);
+        return true;
+    }
+    if(category==CAPES && capes.count) {
+        if(key==SDLK_RETURN && !e->key.repeat) publish_cape(session,busy);
+        else if(key==SDLK_UP || key==SDLK_DOWN)
+            select_cape(SDL_clamp(capes.selected+(key==SDLK_UP?-1:1),0,capes.count));
+        else return false;
         return true;
     }
     if(category) return false;
@@ -415,6 +439,7 @@ void wardrobe_destroy(void)
         SDL_SetAtomicInt(&upload.cancel,1);
         SDL_WaitThread(uploader,NULL);
         uploader=NULL;
+        changing_cape=false;
         auth_clear(&upload);
     }
     wardrobe_leave();
@@ -424,6 +449,12 @@ void wardrobe_destroy(void)
     SDL_free(lib.items);
     SDL_zero(lib);
     wardrobe_profile_changed();
+    if(cape_thread) {
+        SDL_WaitThread(cape_thread,NULL);
+        cape_thread=NULL;
+        auth_clear(&cape_download);
+    }
+    renderer=NULL;
 }
 
 #include "wardrobe_view.inc"

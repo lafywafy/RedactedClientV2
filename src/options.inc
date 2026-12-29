@@ -1,25 +1,30 @@
 // Settings share the top-bar event loop, the account worker and the live player renderer.
 enum { GENERAL,RUNTIMES,DISK,APPEARANCE,MINECRAFT,ACCOUNTS,HISTORY };
 static const char *sections[]={"Launcher","Java","Storage","Appearance","Minecraft","Accounts","Changelog"};
-static const char *keywords[]={"discord rpc start maximized system tray close keep open instance",
+static const char *keywords[]={"discord rpc start maximized system tray close keep open instance forest ambience sound audio volume",
     "install manager detect files folder refresh runtimes","cleanup space cache assets downloads libraries",
     "theme color accent black white","fullscreen resolution memory jvm arguments environment variables pre launch wrapper post exit command gpu",
     "skin microsoft login accounts","changes updates release notes"};
 enum { BACK=1,SAVE,CANCEL,SEARCH,RPC,MAX_START,TRAY,ON_PLAY,FULL,GPU,MANAGER,DETECT_FILES,FOLDER,
        RESCAN,CLEANUP,ADD,STOP,INSTALL8,INSTALL25,RESET_JAVA,RESET_SIZE,SIGN_OUT,
-       CLOSE_ON_PLAY,GPU_INTEGRATED,GPU_DEDICATED,CLEAR_SEARCH,SCROLL_HANDLE,NAV=30,INPUT=50,
+       CLOSE_ON_PLAY,GPU_INTEGRATED,GPU_DEDICATED,CLEAR_SEARCH,SCROLL_HANDLE,AMBIENCE,NAV=30,INPUT=50,
        STYLE=70,EXPAND=90,SWITCH_USER=100,REMOVE_USER=130,USE_HOME=160 };
 static Preferences draft;
-static int section,focus,down,expanded,nhits;
 static float scroll,max_scroll,unit,left,span,top,bottom,mousex,mousey;
+int launcher_volume(void) { return page==SETTINGS?draft.ambience:prefs.ambience; }
+static float volume_start,volume_width;
+static void set_volume(float x) {
+    float position=SDL_clamp((x/unit-volume_start)/volume_width,0.f,1.f);
+    draft.ambience=(int)SDL_roundf(position*100);
+}
+static int section,focus,down,expanded,nhits;
 static bool manager,all_selected,adding;
+static int switch_back=-1;
 static float thumb_y,thumb_h,drag_offset;
 static char search[1024],notice[150];
 static SDL_Renderer *canvas;
 static SDL_Window *host;
 static Uint32 accent;
-static Account parked[20];
-static int parked_count;
 static struct { int action; SDL_FRect rect; } targets[320];
 static Uint32 folder_event;
 static bool clipping;
@@ -56,11 +61,26 @@ static void activate_user(SDL_Window *w,int i) {
     session=parked[i];
     parked[i]=old;
     if(!account) remove_user(i);
+    if(!session.token) {
+        reset_skin();
+        wardrobe_profile_changed();
+        java_name[0]=0;
+        start_account(w);
+        return;
+    }
     account=changed=true;
     apply_profile(SDL_GetRenderer(w),&session);
     wardrobe_profile_changed();
-    SDL_snprintf(status,sizeof status,"%s    Sign out",session.name);
     if(SDL_GetTicks()>=session.renew) start_account(w);
+    else if(!session.temporary) select_saved_account(session.id);
+}
+void restore_accounts(SDL_Window *w) {
+    int active;
+    parked_count=saved_accounts(parked,SDL_arraysize(parked),&active);
+    if(active>=0) activate_user(w,active);
+    // The active profile already downloads its skin during normal sign-in.
+    for(int i=0;i<parked_count;i++)
+        SDL_strlcpy(head_queue[head_count++],parked[i].id,sizeof head_queue[0]);
 }
 static void poll_options(SDL_Window *w) {
     int was=task;
@@ -70,10 +90,34 @@ static void poll_options(SDL_Window *w) {
         if(section==RUNTIMES && (was==STORAGE || was==CLEAN)) scan(REFRESH,&draft);
     }
     if(worker) return;
+    // A Play request made during sign-in must not launch as the previous user
+    // when a canceled or failed switch restores that session.
+    if(!account && (adding || switch_back>=0)) pending_play=false;
+    if(switch_back>=0) {
+        int previous=switch_back;
+        switch_back=-1;
+        if(!account && previous<parked_count) activate_user(w,previous);
+        if(worker) return;
+    }
     if(adding && !account && parked_count) activate_user(w,parked_count-1);
     adding=false;
-    if(account && !worker) for(int i=parked_count-1;i>=0;i--)
-        if(!SDL_strcmp(parked[i].id,session.id)) remove_user(i);
+    if(!account || worker) return;
+    bool duplicate=false;
+    for(int i=parked_count-1;i>=0;i--) {
+        if(SDL_strcasecmp(parked[i].id,session.id)) continue;
+        duplicate=true;
+        remove_user(i);
+    }
+    if(session.fresh_login) {
+        session.fresh_login=false;
+        char message[320];
+        if(duplicate) SDL_snprintf(message,sizeof message,
+            "Microsoft signed you into %s again. This Minecraft profile is already saved.\n\n"
+            "Choose Add account again and enter the Microsoft account for a different Java profile.",java_name);
+        else SDL_snprintf(message,sizeof message,"Added %s. You now have %d of %d accounts in the launcher.",
+                          java_name,parked_count+1,MAX_ACCOUNTS);
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION,duplicate?"Account already added":"Account added",message,w);
+    }
 }
 static void SDLCALL chosen_folder(void *data,const char *const *files,int filter) {
     if(!files || !files[0]) return;
@@ -106,6 +150,42 @@ static void leave_options(void) {
     page=HOME;
 }
 static void say(const char *s) { SDL_strlcpy(notice,s,sizeof notice); }
+static bool can_change_account(void) {
+    return !worker && !installer && !pending_play && !wardrobe_uploading();
+}
+// Both Settings and the top bar use the same session handoff and recovery path.
+static void account_action(SDL_Window *w,int id) {
+    if(id==ADD && worker) { login(w); return; }
+    if(!can_change_account()) {
+        if(id==ADD) say("Cannot add another account right now.");
+        return;
+    }
+    if(id==ADD) {
+        if(account_limit()) { say("Limit of 10 accounts reached."); return; }
+        int method=choose_sign_in(w);
+        if(method==SIGN_IN_CANCEL) return;
+        if(account) {
+            parked[parked_count++]=session;
+            SDL_zero(session);
+            stop_account();
+            adding=true;
+        }
+        session.browser_login=method==SIGN_IN_BROWSER;
+        start_account(w);
+    } else if(id==SIGN_OUT) {
+        if(account) login(w);
+    } else if(id>=REMOVE_USER) {
+        int i=id-REMOVE_USER;
+        if(i<parked_count) {
+            if(forget_profile(parked[i].id)) remove_user(i);
+            else say("Could not remove the saved login. Check your keyring.");
+        }
+    } else if(id>=SWITCH_USER && id-SWITCH_USER<parked_count) {
+        int i=id-SWITCH_USER;
+        if(account && (!parked[i].token || SDL_GetTicks()>=parked[i].renew)) switch_back=i;
+        activate_user(w,i);
+    }
+}
 static void choose(int id) {
     editing(0); notice[0]=0;
     if(id>=USE_HOME) {
@@ -115,11 +195,8 @@ static void choose(int id) {
             SDL_strlcpy(draft.field[v->major==8?J8_PATH:J25_PATH],v->home,1024);
             say("Runtime selected. Save to use it.");
         } else say("These instances require Java 8 or 25.");
-    } else if(id>=SWITCH_USER) {
-        if(worker || installer || pending_play) return;
-        if(id>=REMOVE_USER) { if(id-REMOVE_USER<parked_count) remove_user(id-REMOVE_USER); }
-        else if(id-SWITCH_USER<parked_count) activate_user(host,id-SWITCH_USER);
-    } else if(id>=EXPAND) expanded=expanded==id-EXPAND?-1:id-EXPAND;
+    } else if(id>=SWITCH_USER || id==ADD || id==SIGN_OUT) account_action(host,id);
+    else if(id>=EXPAND) expanded=expanded==id-EXPAND?-1:id-EXPAND;
     else if(id>=STYLE) draft.accent=id-STYLE;
     else if(id>=INPUT || id==SEARCH) editing(id);
     else if(id>=NAV) navigate(id-NAV);
@@ -165,17 +242,6 @@ static void choose(int id) {
             if(!SDL_ShowMessageBox(&dialog,&answer) || answer!=1) break;
         }
         scan(id==CLEANUP?CLEAN:id==INSTALL8?JAVA8:JAVA25,&draft); break;
-    case SIGN_OUT: if(!worker && !installer && !pending_play && account) stop_account(); break;
-    case ADD:
-        if(worker) { login(host); break; }
-        if(installer || pending_play || parked_count>=20) { say("Cannot add another account right now."); break; }
-        if(account) {
-            parked[parked_count++]=session;
-            SDL_zero(session);
-            stop_account();
-            adding=true;
-        }
-        start_account(host); break;
     }
 }
 static int target_at(float x,float y) {
@@ -198,6 +264,17 @@ static bool options_event(SDL_Window *w,const SDL_Event *e) {
     }
     if(page!=SETTINGS) return false;
     if(e->type==SDL_EVENT_WINDOW_FOCUS_LOST) down=0;
+    if(down==AMBIENCE) {
+        if(e->type==SDL_EVENT_MOUSE_MOTION) {
+            set_volume(e->motion.x);
+            return true;
+        }
+        if(e->type==SDL_EVENT_MOUSE_BUTTON_UP && e->button.button==SDL_BUTTON_LEFT) {
+            set_volume(e->button.x);
+            down=0;
+            return true;
+        }
+    }
     if(down==SCROLL_HANDLE) {
         if(e->type==SDL_EVENT_MOUSE_MOTION) {
             float track=bottom-top-thumb_h;
@@ -215,7 +292,7 @@ static bool options_event(SDL_Window *w,const SDL_Event *e) {
         if(!unit) return true;
         if(e->button.y<bar_height) {
             int b=button_at(e->button.x,e->button.y);
-            if(b>=FIRST_TAB || b==LOGO || b==LOGIN) {
+            if(b>=FIRST_TAB || b==LOGO || (b==LOGIN && !account && !parked_count)) {
                 if(e->type==SDL_EVENT_MOUSE_BUTTON_UP) {
                     if(b==LOGIN) navigate(ACCOUNTS);
                     else { leave_options(); if(b>=FIRST_TAB) select_page(b-FIRST_TAB); }
@@ -227,6 +304,10 @@ static bool options_event(SDL_Window *w,const SDL_Event *e) {
         int id=target_at(e->button.x,e->button.y);
         if(e->type==SDL_EVENT_MOUSE_BUTTON_DOWN) {
             down=id;
+            if(id==AMBIENCE) {
+                editing(0);
+                set_volume(e->button.x);
+            }
             if(id==SCROLL_HANDLE) {
                 drag_offset=e->button.y/unit-thumb_y;
                 if(drag_offset<0 || drag_offset>thumb_h) {

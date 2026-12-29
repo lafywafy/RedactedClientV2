@@ -140,14 +140,43 @@ void draw_thumbnail(SDL_Renderer *r,SDL_Texture *skin,bool slim,bool layers,SDL_
 
 float draw_model(SDL_Renderer *r,SDL_Texture *skin,bool slim,bool layers,float center,int w,int h,float t,bool follow)
 {
+    return draw_model_with_cape(r,skin,NULL,slim,layers,center,w,h,t,follow,false);
+}
+
+static void draw_cape(SDL_Renderer *r,SDL_Texture *cape,Mesh *model)
+{
+    Mesh mesh=*model;
+    mesh.atlas_height=32;
+    mesh.faces=0;
+    Point corners[8];
+    float tilt=.19f+.025f*SDL_sinf(mesh.time*1.55f);
+    Part cape_part={0,8,10,16,1,0,0,false};
+    for(int i=0;i<8;i++) {
+        float y=i&2?16.f:0.f;
+        float z=i&4?-2.4f:-3.4f;
+        corners[i]=project(&mesh,cape_part,i&1?5.f:-5.f,y*SDL_cosf(tilt),z-y*SDL_sinf(tilt));
+    }
+    face(&mesh,corners,1,0,2,3,12,1,10,16,1,false);
+    face(&mesh,corners,4,5,7,6,1,1,10,16,.91f,false);
+    face(&mesh,corners,0,4,6,2,0,1,1,16,.75f,false);
+    face(&mesh,corners,5,1,3,7,11,1,1,16,.75f,false);
+    SDL_RenderGeometry(r,cape,mesh.vertices,4*mesh.faces,mesh.indices,6*mesh.faces);
+}
+
+float draw_model_with_cape(SDL_Renderer *r,SDL_Texture *skin,SDL_Texture *cape,bool slim,
+    bool layers,float center,int w,int h,float t,bool follow,bool show_back)
+{
     float s=model_scale(w,h);
-    Mesh m={.atlas_height=skin->h,.x=center,.y=h*.5f-16*s,.scale=s,.sn=SDL_sinf(angle),.cs=SDL_cosf(angle),.time=t};
+    float rotation=angle+(show_back?SDL_PI_F:0);
+    Mesh m={.atlas_height=skin->h,.x=center,.y=h*.5f-16*s,.scale=s,.sn=SDL_sinf(rotation),.cs=SDL_cosf(rotation),.time=t};
     SDL_Rect viewport;
     SDL_GetRenderViewport(r,&viewport);
     float density=SDL_GetWindowPixelDensity(SDL_GetRenderWindow(r));
     head_pose(&m,SDL_GetRenderWindow(r),viewport,density,follow);
     area=(SDL_FRect){(center-10*s)/density,(viewport.y+m.y-s)/density,20*s/density,34*s/density};
+    if(cape && m.cs>=0) draw_cape(r,cape,&m);
     draw_body(r,skin,slim,layers,&m);
+    if(cape && m.cs<0) draw_cape(r,cape,&m);
     return m.y;
 }
 

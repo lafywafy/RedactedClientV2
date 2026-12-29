@@ -18,6 +18,7 @@ typedef int SOCKET;
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include "../vendor/cJSON.h"
 #include "auth.h"
 
@@ -32,6 +33,7 @@ static void discard(char *s) {
     if(s) { SDL_memset(s,0,strlen(s)); SDL_free(s); }
 }
 void auth_clear(Account *a) {
+    SDL_free(a->capes);
     SDL_free(a->skin_png);
     discard(a->refresh);
     discard(a->token);
@@ -67,6 +69,9 @@ static void challenge(char out[45],const char *verifier) {
 }
 
 static bool readable(SOCKET fd) {
+#ifndef _WIN32
+    if(fd>=FD_SETSIZE) return false;
+#endif
     fd_set fds;
     FD_ZERO(&fds);
     FD_SET(fd,&fds);
@@ -120,7 +125,7 @@ static char *authorize(Account *a,const char *id) {
     SDL_snprintf(url,sizeof url,MS "authorize?client_id=%s&response_type=code&redirect_uri=%s"
         "&scope=" SCOPE "&response_mode=query&prompt=select_account&state=%s&code_challenge=%s&code_challenge_method=S256",
         id,redirect,state,proof);
-    if(!SDL_OpenURL(url)) goto finish;
+    if(SDL_GetAtomicInt(&a->cancel) || !SDL_OpenURL(url)) goto finish;
     a->error="Microsoft sign-in timed out.";
     Uint64 limit=SDL_GetTicks()+300000;
     while(!SDL_GetAtomicInt(&a->cancel) && SDL_GetTicks()<limit) {
@@ -138,8 +143,8 @@ static char *authorize(Account *a,const char *id) {
             if(strstr(line,"\r\n\r\n")) break;
         }
         bool denied=false;
-        char *code=callback(line,state,&denied);
-        const char *reply=code?"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nCache-Control: no-store\r\nConnection: close\r\n\r\nReturn to Redacted Client to finish signing in."
+        char *code=strstr(line,"\r\n\r\n")?callback(line,state,&denied):NULL;
+        const char *reply=code?"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\nReturn to Redacted Client to finish signing in."
             :"HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\nSign-in was not completed.";
 #ifdef MSG_NOSIGNAL
         send(client,reply,(int)strlen(reply),MSG_NOSIGNAL);
@@ -151,14 +156,17 @@ static char *authorize(Account *a,const char *id) {
         send(client,reply,(int)strlen(reply),0);
 #endif
         closesocket(client);
-        if(denied) { a->error="Microsoft declined or canceled sign-in. Check the app registration."; break; }
+        if(denied) { a->error="Microsoft declined or canceled sign-in."; break; }
         if(code) {
+            SDL_SetAtomicInt(&a->sign_in_approved,1);
             SDL_asprintf(&form,"client_id=%s&grant_type=authorization_code&redirect_uri=%s&code_verifier=%s&code=%s",id,redirect,verifier,code);
             break;
         }
     }
 finish:
     closesocket(listener);
+    SDL_memset(verifier,0,sizeof verifier);
+    SDL_memset(random,0,sizeof random);
     return form;
 }
 
@@ -183,8 +191,38 @@ static const char *field(cJSON *json,const char *key) {
     const char *s=cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(json,key));
     return s && *s ? s : NULL;
 }
+// Only the single login worker accesses this service-wide deadline.
+static Sint64 session_after;
 #ifndef AUTH_TEST
-static cJSON *transfer(Account *a,const char *url,const char *body,const char *token,bool upload) {
+static void cooldown_file(bool write) {
+    char *dir=SDL_GetPrefPath(NULL,"Redacted Client V2");
+    if(!dir) return;
+    char path[1150],buf[32];
+    SDL_snprintf(path,sizeof path,"%sminecraft-session.retry",dir);
+    SDL_free(dir);
+    if(write) {
+        int n=SDL_snprintf(buf,sizeof buf,"%lld",(long long)session_after);
+        SDL_SaveFile(path,buf,n);
+    } else {
+        SDL_IOStream *file=SDL_IOFromFile(path,"rb");
+        if(!file) return;
+        size_t n=SDL_ReadIO(file,buf,sizeof buf-1);
+        SDL_CloseIO(file);
+        buf[n]=0;
+        Sint64 saved=strtoll(buf,NULL,10);
+        if(saved>session_after && saved<=(Sint64)time(NULL)+86400) session_after=saved;
+    }
+}
+enum { NORMAL_REQUEST, SKIN_UPLOAD, CAPE_PUT, CAPE_DELETE };
+static cJSON *transfer(Account *a,const char *url,const char *body,const char *token,int method) {
+    bool upload=method==SKIN_UPLOAD;
+    bool microsoft=!strcmp(url,MS "token") || !strcmp(url,MS "devicecode");
+    a->service=microsoft?"Microsoft OAuth":
+        strstr(url,"user.auth.xboxlive.com")?"Xbox Live":
+        strstr(url,"xsts.auth.xboxlive.com")?"Xbox XSTS":
+        strstr(url,"login_with_xbox")?"Minecraft session":
+        strstr(url,"entitlements/")?"Minecraft ownership":"Minecraft profile";
+    a->http_status=0;
     CURL *curl=curl_easy_init();
     if(!curl) return NULL;
     Buffer b={0};
@@ -195,8 +233,21 @@ static cJSON *transfer(Account *a,const char *url,const char *body,const char *t
             curl_easy_cleanup(curl); return NULL;
         }
         headers=curl_slist_append(NULL,bearer);
-    } else headers=curl_slist_append(NULL,!strcmp(url,MS "token")?
+        struct curl_slist *uncached=headers?curl_slist_append(headers,"Cache-Control: no-cache, no-store"):NULL;
+        if(uncached) headers=uncached;
+    } else headers=curl_slist_append(NULL,microsoft?
         "Content-Type: application/x-www-form-urlencoded":"Content-Type: application/json");
+    if(method==CAPE_PUT || method==CAPE_DELETE) {
+        struct curl_slist *json=headers?curl_slist_append(headers,"Content-Type: application/json"):NULL;
+        if(!json) {
+            curl_slist_free_all(headers);
+            discard(bearer);
+            curl_easy_cleanup(curl);
+            return NULL;
+        }
+        headers=json;
+        curl_easy_setopt(curl,CURLOPT_CUSTOMREQUEST,method==CAPE_PUT?"PUT":"DELETE");
+    }
     curl_easy_setopt(curl,CURLOPT_URL,url);
     curl_easy_setopt(curl,CURLOPT_HTTPHEADER,headers);
     curl_easy_setopt(curl,CURLOPT_TIMEOUT,30L);
@@ -224,6 +275,13 @@ static cJSON *transfer(Account *a,const char *url,const char *body,const char *t
     CURLcode result=ready ? curl_easy_perform(curl) : CURLE_OUT_OF_MEMORY;
     long http=0;
     curl_easy_getinfo(curl,CURLINFO_RESPONSE_CODE,&http);
+    a->http_status=http;
+    if(http==429 && !strcmp(url,API "authentication/login_with_xbox")) {
+        curl_off_t delay=0;
+        curl_easy_getinfo(curl,CURLINFO_RETRY_AFTER,&delay);
+        session_after=(Sint64)time(NULL)+(delay>0?delay:60)+1;
+        cooldown_file(true);
+    }
     curl_mime_free(form);
     curl_easy_cleanup(curl);
     curl_slist_free_all(headers);
@@ -231,8 +289,13 @@ static cJSON *transfer(Account *a,const char *url,const char *body,const char *t
     cJSON *json=b.bytes ? cJSON_Parse(b.bytes) : NULL;
     discard(b.bytes);
     if(result==CURLE_OK && http>=200 && http<300) return json;
+    if(result!=CURLE_OK && http>=200 && http<300) a->http_status=0;
+    if(result==CURLE_OK && http==400 && !a->refresh && !a->browser_login && !strcmp(url,MS "token")) return json;
     if(result!=CURLE_OK) a->error=curl_easy_strerror(result);
-    else if(upload && http==429) a->error="Too many changes. Wait a minute and try again.";
+    else if(http==429) a->error="Too many requests. Wait before trying again.";
+    else if(http>=500) a->error="The service is temporarily unavailable. Try again later.";
+    else if(!strcmp(url,MS "token") && field(json,"error") && !strcmp(field(json,"error"),"invalid_grant"))
+        a->error="Microsoft rejected this authorization. Sign in again using Add Microsoft account.";
     else if(upload && http==401) a->error="Session expired. Sign in again.";
     else if(http==404 && !strcmp(url,API "minecraft/profile")) a->error="Set up your Java Edition profile in the official launcher.";
     else if(http==403 && !strncmp(url,API,strlen(API))) a->error="Minecraft denied access. Check app approval and account permissions.";
@@ -246,10 +309,10 @@ static cJSON *transfer(Account *a,const char *url,const char *body,const char *t
     return NULL;
 }
 static cJSON *request(Account *a,const char *url,const char *body,const char *token) {
-    return transfer(a,url,body,token,false);
+    return transfer(a,url,body,token,NORMAL_REQUEST);
 }
 static cJSON *post_skin(Account *a) {
-    return transfer(a,API "minecraft/profile/skins",NULL,a->token,true);
+    return transfer(a,API "minecraft/profile/skins",NULL,a->token,SKIN_UPLOAD);
 }
 #else
 static cJSON *request(Account *,const char *,const char *,const char *);
@@ -257,6 +320,17 @@ static cJSON *post_skin(Account *);
 #endif
 
 #define TEXTURE_PATH "textures.minecraft.net/texture/"
+static const char *texture_hash(const char *url) {
+    if(!url) return NULL;
+    if(!strncmp(url,"https://" TEXTURE_PATH,8+strlen(TEXTURE_PATH))) url+=8;
+    else if(!strncmp(url,"http://" TEXTURE_PATH,7+strlen(TEXTURE_PATH))) url+=7;
+    else return NULL;
+    const char *hash=url+strlen(TEXTURE_PATH);
+    size_t n=strlen(hash);
+    if(!n || n>64 || strspn(hash,"0123456789abcdefABCDEF")!=n) return NULL;
+    return hash;
+}
+
 static const char *active_skin(cJSON *profile,bool *slim) {
     cJSON *skins=cJSON_GetObjectItemCaseSensitive(profile,"skins"),*entry;
     *slim=false;
@@ -264,12 +338,8 @@ static const char *active_skin(cJSON *profile,bool *slim) {
     cJSON_ArrayForEach(entry,skins) {
         const char *state=field(entry,"state"),*url=field(entry,"url");
         if(!state || strcmp(state,"ACTIVE") || !url) continue;
-        if(!strncmp(url,"https://" TEXTURE_PATH,8+strlen(TEXTURE_PATH))) url+=8;
-        else if(!strncmp(url,"http://" TEXTURE_PATH,7+strlen(TEXTURE_PATH))) url+=7;
-        else continue;
-        const char *hash=url+strlen(TEXTURE_PATH);
-        size_t n=strlen(hash);
-        if(!n || n>64 || strspn(hash,"0123456789abcdefABCDEF")!=n) continue;
+        const char *hash=texture_hash(url);
+        if(!hash) continue;
         const char *variant=field(entry,"variant");
         *slim=variant && !strcmp(variant,"SLIM");
         return hash;
@@ -291,18 +361,11 @@ int SDLCALL upload_skin(void *data) {
     return a->error?1:0;
 }
 
-// A fresh handle keeps the Minecraft bearer token off the texture request.
-static void load_skin(Account *a,cJSON *profile) {
-    SDL_free(a->skin_png);
-    a->skin_png=NULL;
-    a->skin_size=0;
-    const char *hash=active_skin(profile,&a->slim);
-    if(!hash || SDL_GetAtomicInt(&a->cancel)) return;
+// Public profile and texture requests never carry a bearer token.
+static char *public_get(Account *a,const char *url,size_t *size) {
 #ifndef AUTH_TEST
-    char url[128];
-    SDL_snprintf(url,sizeof url,"https://" TEXTURE_PATH "%s",hash);
     CURL *curl=curl_easy_init();
-    if(!curl) return;
+    if(!curl) return NULL;
     Buffer b={0};
     curl_easy_setopt(curl,CURLOPT_URL,url);
     curl_easy_setopt(curl,CURLOPT_TIMEOUT,10L);
@@ -321,10 +384,68 @@ static void load_skin(Account *a,cJSON *profile) {
     curl_easy_getinfo(curl,CURLINFO_RESPONSE_CODE,&http);
     curl_easy_cleanup(curl);
     if(result==CURLE_OK && http==200 && b.length<=1048576) {
-        a->skin_png=b.bytes;
-        a->skin_size=b.length;
+        *size=b.length;
+        return b.bytes;
     } else SDL_free(b.bytes);
 #endif
+    return NULL;
+}
+char *cape_texture_data(Account *job,const char *hash,size_t *size) {
+    if(!*hash || SDL_GetAtomicInt(&job->cancel)) return NULL;
+    char url[128];
+    SDL_snprintf(url,sizeof url,"https://" TEXTURE_PATH "%s",hash);
+    return public_get(job,url,size);
+}
+
+static void download_skin(Account *a,const char *hash) {
+    if(!hash || SDL_GetAtomicInt(&a->cancel)) return;
+    a->skin_png=cape_texture_data(a,hash,&a->skin_size);
+}
+#include "capes.inc"
+
+static void load_skin(Account *a,cJSON *profile) {
+    SDL_free(a->skin_png);
+    a->skin_png=NULL;
+    a->skin_size=0;
+    download_skin(a,active_skin(profile,&a->slim));
+}
+
+static bool public_texture(cJSON *profile,const char *id,char hash[65]) {
+    const char *uuid=field(profile,"id");
+    if(!uuid || SDL_strcasecmp(uuid,id)) return false;
+    cJSON *entry;
+    cJSON_ArrayForEach(entry,cJSON_GetObjectItem(profile,"properties")) {
+        const char *name=field(entry,"name"),*value=field(entry,"value");
+        if(!name || strcmp(name,"textures") || !value || strlen(value)>8192) continue;
+        unsigned char decoded[8193];
+        int n=EVP_DecodeBlock(decoded,(const unsigned char *)value,(int)strlen(value));
+        if(n<=0) return false;
+        decoded[n]=0;
+        cJSON *payload=cJSON_Parse((char *)decoded);
+        const char *url=field(cJSON_GetObjectItem(cJSON_GetObjectItem(payload,"textures"),"SKIN"),"url");
+        const char *key=NULL;
+        if(url && SDL_strncmp(url,"http://" TEXTURE_PATH,7+strlen(TEXTURE_PATH))==0) key=url+7+strlen(TEXTURE_PATH);
+        else if(url && SDL_strncmp(url,"https://" TEXTURE_PATH,8+strlen(TEXTURE_PATH))==0) key=url+8+strlen(TEXTURE_PATH);
+        bool ok=key && *key && strlen(key)<=64 && strspn(key,"0123456789abcdefABCDEF")==strlen(key);
+        if(ok) SDL_strlcpy(hash,key,65);
+        cJSON_Delete(payload);
+        return ok;
+    }
+    return false;
+}
+
+int SDLCALL fetch_public_skin(void *data) {
+    Account *a=data;
+    char url[160],hash[65];
+    SDL_snprintf(url,sizeof url,"https://sessionserver.mojang.com/session/minecraft/profile/%s",a->id);
+    size_t size=0;
+    char *raw=public_get(a,url,&size);
+    cJSON *profile=raw?cJSON_Parse(raw):NULL;
+    if(public_texture(profile,a->id,hash)) download_skin(a,hash);
+    cJSON_Delete(profile);
+    SDL_free(raw);
+    SDL_SetAtomicInt(&a->done,1);
+    return 0;
 }
 // Insert a JSON-escaped ticket into a fixed Xbox or Minecraft request.
 static cJSON *ticket(Account *a,const char *url,const char *format,const char *value) {
@@ -339,12 +460,85 @@ static cJSON *ticket(Account *a,const char *url,const char *format,const char *v
     return result;
 }
 
+static cJSON *minecraft_session(Account *a,const char *identity) {
+#ifndef AUTH_TEST
+    cooldown_file(false);
+#endif
+    for(int attempt=0;attempt<2;attempt++) {
+        Sint64 left;
+        while((left=session_after-(Sint64)time(NULL))>0 && !SDL_GetAtomicInt(&a->cancel)) {
+            SDL_SetAtomicInt(&a->wait_seconds,(int)SDL_min(left,SDL_MAX_SINT32));
+            SDL_Delay(100);
+        }
+        SDL_SetAtomicInt(&a->wait_seconds,0);
+        if(SDL_GetAtomicInt(&a->cancel)) return NULL;
+        a->http_status=0;
+        cJSON *result=ticket(a,API "authentication/login_with_xbox","{\"identityToken\":%s}",identity);
+        if(result || a->http_status!=429) return result;
+    }
+    a->error="Minecraft is still rate-limiting sign-in. Your saved login has been kept.";
+    return NULL;
+}
+
+// The long device grant stays on the worker. Only the short user code is
+// published to the local UI, and only while Microsoft is waiting for approval.
+static cJSON *device_grant(Account *a) {
+    char body[256];
+    SDL_snprintf(body,sizeof body,"client_id=%s&scope=" SCOPE,a->client_id);
+    a->error="Could not start device sign-in. Please try again.";
+    cJSON *challenge=request(a,MS "devicecode",body,NULL);
+    const char *code=field(challenge,"user_code"),*grant=field(challenge,"device_code");
+    const char *uri=field(challenge,"verification_uri");
+    double seconds=cJSON_GetNumberValue(cJSON_GetObjectItem(challenge,"expires_in"));
+    double interval=cJSON_GetNumberValue(cJSON_GetObjectItem(challenge,"interval"));
+    char *form=NULL;
+    if(code && strlen(code)<sizeof a->user_code && strspn(code,"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-")==strlen(code) &&
+       grant && uri && seconds>=1 && seconds<=86400) {
+        char *escaped=curl_easy_escape(NULL,grant,0);
+        if(escaped) SDL_asprintf(&form,"grant_type=urn:ietf:params:oauth:grant-type:device_code&client_id=%s&device_code=%s",a->client_id,escaped);
+        curl_free(escaped);
+        SDL_strlcpy(a->user_code,code,sizeof a->user_code);
+        a->verification_uri=!SDL_strcasecmp(uri,"https://www.microsoft.com/link")?
+            "https://www.microsoft.com/link":"https://microsoft.com/devicelogin";
+    }
+    cJSON_Delete(challenge);
+    if(!form) return NULL;
+    Uint64 deadline=SDL_GetTicks()+(Uint64)(seconds*1000);
+    Uint64 delay=interval>=1 && interval<=seconds?(Uint64)(interval*1000):5000;
+    SDL_SetAtomicInt(&a->device_ready,1);
+    cJSON *result=NULL;
+    while(!SDL_GetAtomicInt(&a->cancel)) {
+        Uint64 next=SDL_min(deadline,SDL_GetTicks()+delay);
+        while(SDL_GetTicks()<next && !SDL_GetAtomicInt(&a->cancel)) SDL_Delay(100);
+        if(SDL_GetAtomicInt(&a->cancel)) break;
+        if(SDL_GetTicks()>=deadline) { a->error="The code expired. Start device sign-in again."; break; }
+        a->error="Microsoft could not complete device sign-in.";
+        result=request(a,MS "token",form,NULL);
+        const char *error=field(result,"error");
+        if(!error) break;
+        bool pending=!strcmp(error,"authorization_pending") || !strcmp(error,"slow_down");
+        if(!strcmp(error,"slow_down")) delay+=5000;
+        if(!strcmp(error,"authorization_declined") || !strcmp(error,"access_denied"))
+            a->error="Microsoft sign-in was declined.";
+        else if(!strcmp(error,"expired_token")) a->error="The code expired. Start device sign-in again.";
+        else if(!strcmp(error,"invalid_client") || !strcmp(error,"unauthorized_client"))
+            a->error="Device sign-in is unavailable for this app.";
+        cJSON_Delete(result);
+        result=NULL;
+        if(!pending) break;
+    }
+    SDL_SetAtomicInt(&a->device_ready,0);
+    discard(form);
+    if(field(result,"access_token")) SDL_SetAtomicInt(&a->sign_in_approved,1);
+    return result;
+}
+
 static bool exchange(Account *a,const char *form) {
     cJSON *ms=NULL,*user=NULL,*xsts=NULL,*login=NULL,*store=NULL,*profile=NULL;
     char *rps=NULL,*identity=NULL;
     bool ok=false,owned=false;
     a->error="Microsoft rejected the session. Sign in again.";
-    ms=request(a,MS "token",form,NULL);
+    ms=form?request(a,MS "token",form,NULL):device_grant(a);
     const char *access=field(ms,"access_token"),*refresh=field(ms,"refresh_token");
     if(!access || (!refresh && !a->refresh)) goto done;
     a->error="Xbox authentication failed.";
@@ -363,7 +557,7 @@ static bool exchange(Account *a,const char *form) {
     const char *xsts_token=field(xsts,"Token");
     if(!hash || !xsts_token || SDL_asprintf(&identity,"XBL3.0 x=%s;%s",hash,xsts_token)<0) goto done;
     a->error="Minecraft authentication failed.";
-    login=ticket(a,API "authentication/login_with_xbox","{\"identityToken\":%s}",identity);
+    login=minecraft_session(a,identity);
     const char *token=field(login,"access_token");
     double seconds=cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(login,"expires_in"));
     if(!token || !(seconds>0 && seconds<31536000)) goto done;
@@ -390,6 +584,7 @@ static bool exchange(Account *a,const char *form) {
     if(refresh) { discard(a->refresh); a->refresh=SDL_strdup(refresh); }
     if(!a->token || !a->refresh) goto done;
     a->renew=SDL_GetTicks()+(Uint64)(1000*(seconds>150?seconds-120:seconds*.5));
+    load_capes(a,profile);
     load_skin(a,profile);
     a->error=NULL;
     ok=true;
@@ -411,7 +606,12 @@ int SDLCALL authenticate(void *data) {
         char *escaped=curl_easy_escape(NULL,a->refresh,0);
         if(escaped) SDL_asprintf(&form,"client_id=%s&grant_type=refresh_token&refresh_token=%s&scope=" SCOPE,id,escaped);
         curl_free(escaped);
-    } else form=authorize(a,id);
+    } else if(a->browser_login) {
+        form=authorize(a,id);
+    } else if(!SDL_GetAtomicInt(&a->cancel)) {
+        SDL_strlcpy(a->client_id,id,sizeof a->client_id);
+        exchange(a,NULL);
+    }
     if(form && !SDL_GetAtomicInt(&a->cancel)) {
         SDL_strlcpy(a->client_id,id,sizeof a->client_id);
         exchange(a,form);

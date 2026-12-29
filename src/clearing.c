@@ -342,49 +342,42 @@ static void fill(SDL_Surface *s,int x,int y,int w,int h,Uint32 rgb) {
 
 static void paint_sign(SDL_Surface *s,int theme) {
     Uint32 dark=0x1b1018,edge=tint(0xff925e,theme),glow=tint(0xff5346,theme);
-    // Two planks cut to a point, with end grain and metal fasteners.
-    fill(s,30,0,9,44,dark);
-    fill(s,31,1,7,42,0x542a24);
-    fill(s,31,1,1,41,0x9b5738);
-    fill(s,33,1,2,41,0x743c2b);
-    fill(s,36,23,1,10,0x392020);
-    fill(s,31,22,7,4,0x361a1a);
-    fill(s,31,1,7,1,edge);
-    fill(s,31,37,1,5,glow);
-    for(int y=0;y<21;y++) {
-        int d=SDL_abs(y-10),left=d==10?2:d==9?1:0;
-        fill(s,left,y+4,76-d-left,1,dark);
-        if(d>8) continue;
-        fill(s,2,y+4,71-d,1,y<10?0x85422c:0x673020);
-        fill(s,3,y+4,68-d,1,y<10?0x663121:0x50231e);
-        fill(s,72-d,y+4,2,1,y<=10?edge:0x9b5137);
-        fill(s,1,y+4,1,1,0xa35e39);
-    }
-    fill(s,2,5,64,1,edge);
-    fill(s,3,6,59,1,0x9d5736);
-    fill(s,2,14,64,1,0x371919);
-    fill(s,2,15,62,1,0x783c28);
-    fill(s,2,22,63,1,0x8e482c);
     Uint64 seed=227;
-    for(int i=0;i<36;i++) {
-        int x=4+SDL_rand_r(&seed,51),y=7+SDL_rand_r(&seed,15);
-        fill(s,x,y,2+SDL_rand_r(&seed,8),1,y%2?0x54261d:0x773923);
+    for(int x=9;x<=60;x+=51) {
+        fill(s,x,0,7,76,dark);
+        fill(s,x+1,1,5,74,0x542a24);
+        fill(s,x+1,1,1,73,0x9b5738);
+        fill(s,x+3,1,2,73,0x743c2b);
+        fill(s,x+1,1,5,1,edge);
+        fill(s,x+1,62,5,3,0x361a1a);
+        fill(s,x+1,70,1,4,glow);
     }
-    for(int y=8;y<=19;y+=11) {
-        fill(s,3,y,3,3,dark);
-        fill(s,3,y,2,2,0xa68062);
-        fill(s,3,y,1,1,0xffddb4);
+    fill(s,0,4,76,57,dark);
+    fill(s,2,2,72,61,dark);
+    for(int k=0;k<4;k++) {
+        int y=4+k*14;
+        fill(s,1,y,74,14,0x391922);
+        fill(s,2,y,72,13,k%2?0x602c20:0x703423);
+        fill(s,2,y,72,1,k?0xa45533:edge);
+        fill(s,2,y+12,72,1,0x51221d);
+        for(int i=0;i<32;i++)
+            fill(s,3+SDL_rand_r(&seed,58),y+1+SDL_rand_r(&seed,11),
+                 2+SDL_rand_r(&seed,11),1,i%2?0x54261d:0x843d26);
     }
-    for(int j=-4;j<=4;j++) {
-        fill(s,66-SDL_abs(j),14+j,3,1,glow);
-        fill(s,66-SDL_abs(j),14+j,1,1,edge);
+    for(int x=2;x<=69;x+=67) {
+        fill(s,x,5,5,54,0x49201c);
+        fill(s,x+1,5,3,54,0x91452a);
+        fill(s,x,5,1,54,0xb16338);
+        for(int y=7;y<=53;y+=46) {
+            fill(s,x,y,4,4,dark);
+            fill(s,x,y,3,3,0xa68062);
+            fill(s,x,y,2,1,0xffddb4);
+        }
     }
-    paint_sign_text(s,34,11,"Quick Join",0xff281214);
-    paint_sign_text(s,34,10,"Quick Join",0xff000000u|tint(0xffedcb,theme));
     // Grass in front of the post ties it into the edge of the clearing.
     for(int i=0;i<8;i++) {
-        int x=27+2*i,h=2+SDL_rand_r(&seed,4);
-        for(int j=0;j<h;j++) fill(s,x+(i%2?1:-1)*j/2,45-j,2,1,
+        int x=6+2*i+43*(i/4),h=2+SDL_rand_r(&seed,4);
+        for(int j=0;j<h;j++) fill(s,x+(i%2?1:-1)*j/2,77-j,2,1,
             tint(j==h-1?0xc74842:j>1?0x772634:0x40172a,theme));
     }
 }
@@ -451,7 +444,7 @@ static void paint_cat(SDL_Surface *s,int theme) {
 }
 
 static SDL_Texture *make_props(SDL_Renderer *r,int theme) {
-    SDL_Surface *s=SDL_CreateSurface(128,48,SDL_PIXELFORMAT_ARGB8888);
+    SDL_Surface *s=SDL_CreateSurface(128,78,SDL_PIXELFORMAT_ARGB8888);
     if(!s) return NULL;
     SDL_ClearSurface(s,0,0,0,0);
     paint_sign(s,theme);
@@ -503,15 +496,15 @@ void draw_home_details(SDL_Renderer *r,int w,int h,float foot,int theme,float se
     float density=SDL_GetWindowPixelDensity(window);
     SDL_Rect vp;
     SDL_GetRenderViewport(r,&vp);
-    SDL_FRect sign={w*.5f-135*u,foot-46*u,76*u,46*u};
-    board=(SDL_FRect){(vp.x+sign.x)/density,(vp.y+sign.y+4*u)/density,sign.w/density,21*u/density};
+    SDL_FRect sign={w*.5f-139*u,foot-78*u,76*u,78*u};
+    board=(SDL_FRect){(vp.x+sign.x)/density,(vp.y+sign.y+2*u)/density,sign.w/density,61*u/density};
     float mx,my;
     SDL_GetMouseState(&mx,&my);
     bool hot=SDL_GetMouseFocus()==window && SDL_PointInRectFloat(&(SDL_FPoint){mx,my},&board);
-    if(hot && light) halo(r,sign.x+35*u,sign.y+14*u,53*u,25*u,100);
+    if(hot && light) halo(r,sign.x+35*u,sign.y+32*u,55*u,43*u,100);
     Uint8 shade=hot?255:224;
     SDL_SetTextureColorMod(props,shade,shade,shade);
-    SDL_RenderTexture(r,props,&(SDL_FRect){0,0,76,46},&sign);
+    SDL_RenderTexture(r,props,&(SDL_FRect){0,0,76,78},&sign);
     SDL_SetTextureColorMod(props,255,255,255);
     float x=w*.5f+94*u,y=foot-32*u;
     SDL_SetRenderDrawColor(r,16,8,19,182);

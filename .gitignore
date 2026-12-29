@@ -1,4 +1,6 @@
 # Private notes and local tooling
+/AGENTS.md
+/agent.md
 /VAULT/
 .obsidian/
 .codex/
@@ -103,6 +105,8 @@ build.ninja
 *.jar
 
 # Local test runs, previews, logs and crash reports
+/test/
+/tests/
 /inventory-fixture/
 /settings-sandbox/
 /test-natives/

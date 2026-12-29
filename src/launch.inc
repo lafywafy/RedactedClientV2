@@ -37,12 +37,15 @@ static void request_play(SDL_Window *w,PlayRequest request)
     SDL_zero(installation);
     installation.version=selected_version();
     if(request==PLAY_JOIN) {
-        const char *server=prefs.field[SDL_strcmp(installation.version,"1.8")?SERVER_26:SERVER_18];
+        const char *server=selected_server();
         if(!valid_server_address(server)) return;
         SDL_strlcpy(installation.server,server,sizeof installation.server);
     }
+    if(!worker && !account) {
+        login(w);
+        if(!worker) return;
+    }
     pending_play=true;
-    if(!worker && !account) start_account(w);
     play_status("Signing in...",-1,true);
 }
 
@@ -51,6 +54,7 @@ static bool update_launch(SDL_Window *w)
     bool running=game_running();
     poll_game(w);
     if(running && !game_running()) {
+        sync_server_board();
         if(exit_after_game) { SDL_Event event={.type=SDL_EVENT_QUIT}; SDL_PushEvent(&event); }
         play_status("",-1,false);
         return true;
@@ -108,6 +112,7 @@ static bool update_launch(SDL_Window *w)
     const char *error=installation.error;
     if(!error && (!account || SDL_strcmp(owner,session.id) || SDL_GetTicks()>=session.expires))
         error="Your session changed. Sign in again to play.";
+    if(!error) sync_server_board();
     if(!error && !start_game(&installation,&session)) error="Could not start Java. Check the runtime and game directory.";
     if(error) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,"Could not launch Minecraft",error,w);
     else {

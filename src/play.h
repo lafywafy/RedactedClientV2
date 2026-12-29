@@ -10,3 +10,7 @@ const char *selected_version(void);
 typedef enum { PLAY_NONE, PLAY_STANDARD, PLAY_JOIN } PlayRequest;
 PlayRequest take_play_request(void);
 void play_status(const char *text,int progress,bool cancellable);
+
+const char *selected_server(void);
+void enable_server_icons(void);
+void sync_server_board(void);
