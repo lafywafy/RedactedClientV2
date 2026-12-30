@@ -290,7 +290,7 @@ static void cape_gallery(float x,float w,float h,float center,bool busy)
         if(cape) {
             float size=SDL_floorf(SDL_min((ch-55)/16,(cw-28)/10)*scale);
             float unit=cape->w/64.f;
-            SDL_FRect src={12*unit,unit,10*unit,16*unit};
+            SDL_FRect src={CAPE_OUTER_U*unit,unit,10*unit,16*unit};
             SDL_FRect dst={SDL_roundf((xx+cw/2)*scale-5*size),
                 SDL_roundf((yy+(ch-36)/2)*scale-8*size),10*size,16*size};
             SDL_RenderTexture(renderer,cape,&src,&dst);

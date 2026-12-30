@@ -1,5 +1,7 @@
 #pragma once
 #include <SDL3/SDL.h>
+// Horizontal offsets in the standard 64 x 32 Java cape texture.
+enum { CAPE_OUTER_U=1, CAPE_INNER_U=12 };
 void model_event(const SDL_Event *event);
 float model_scale(int w,int h);
 void draw_thumbnail(SDL_Renderer *renderer,SDL_Texture *skin,bool slim,bool layers,SDL_FRect box);

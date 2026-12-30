@@ -156,10 +156,11 @@ static void draw_cape(SDL_Renderer *r,SDL_Texture *cape,Mesh *model)
         float z=i&4?-2.4f:-3.4f;
         corners[i]=project(&mesh,cape_part,i&1?5.f:-5.f,y*SDL_cosf(tilt),z-y*SDL_sinf(tilt));
     }
-    face(&mesh,corners,1,0,2,3,12,1,10,16,1,false);
-    face(&mesh,corners,4,5,7,6,1,1,10,16,.91f,false);
-    face(&mesh,corners,0,4,6,2,0,1,1,16,.75f,false);
-    face(&mesh,corners,5,1,3,7,11,1,1,16,.75f,false);
+    // The negative Z face points away from the player's back.
+    face(&mesh,corners,1,0,2,3,CAPE_OUTER_U,1,10,16,1,false);
+    face(&mesh,corners,4,5,7,6,CAPE_INNER_U,1,10,16,.91f,false);
+    face(&mesh,corners,0,4,6,2,11,1,1,16,.75f,false);
+    face(&mesh,corners,5,1,3,7,0,1,1,16,.75f,false);
     SDL_RenderGeometry(r,cape,mesh.vertices,4*mesh.faces,mesh.indices,6*mesh.faces);
 }
 
