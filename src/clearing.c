@@ -518,7 +518,11 @@ void draw_home_details(SDL_Renderer *r,int w,int h,float foot,int theme,float se
         SDL_RenderTexture(r,props,&(SDL_FRect){80,36,12,4},&(SDL_FRect){x+5*u,y+9*u,12*u,4*u});
 }
 
+#include "underground.inc"
+
 void destroy_clearing(void) {
+    SDL_DestroyTexture(underground);
+    underground=NULL;
     SDL_DestroyTexture(props);
     props=NULL;
     for(int i=0;i<THEMES;i++) {

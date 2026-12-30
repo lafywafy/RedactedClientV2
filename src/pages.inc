@@ -243,7 +243,7 @@ static void update_account(SDL_Window *w)
 static SDL_Texture *caption(SDL_Renderer *r,const char *label,int size)
 {
     char *path=NULL;
-    if(SDL_asprintf(&path,"%sassets/Inter-%s.ttf",SDL_GetBasePath(),size==28?"Medium":size==29?"Bold":"SemiBold")<0) return NULL;
+    if(SDL_asprintf(&path,"%sassets/Inter-%s.ttf",SDL_GetBasePath(),size==28?"Medium":(size==29 || size==80)?"Bold":"SemiBold")<0) return NULL;
     TTF_Font *f=TTF_OpenFont(path,size);
     SDL_free(path);
     if(!f) return NULL;
@@ -270,7 +270,7 @@ void draw_page(SDL_Renderer *r,int w,int h,float time)
         else draw_fireflies(r,center*2,foot,SDL_min(h/160.f,w/310.f),prefs.accent,time,8);
         bool preview=page==WARDROBE;
         float head=draw_model_with_cape(r,active.texture,wardrobe_cape(preview),active.slim,
-            active.layers,center,w,model_height,time,true,preview && wardrobe_cape_preview());
+            active.layers,center,w,model_height,time,true);
         draw_nametag(r,java_name,selected_version(),center,head,w*(page==HOME?.9f:.46f),model_height);
         if(page==WARDROBE) draw_wardrobe(r,w,h,center,worker!=NULL);
         return;

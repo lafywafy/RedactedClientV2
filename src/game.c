@@ -76,7 +76,7 @@ bool game_running(void) { return child!=0; }
 
 // Only record known version labels, an outcome and a numeric status. Java
 // output and command lines may contain account data or user-supplied secrets.
-static char running_version[8];
+static char running_version[32],running_folder[64];
 static void record_outcome(const char *version,const char *event,Uint32 code) {
     if(!*data_root || !version || (strcmp(version,"1.8") && strcmp(version,"26.4"))) return;
     char path[1100],line[120];
@@ -110,7 +110,7 @@ void poll_game(SDL_Window *window) {
     if(code) {
         char message[200];
         SDL_snprintf(message,sizeof message,"Minecraft %s exited with code %u. Check instances/%s/logs/latest.log in the V2 folder.",
-                     running_version,(unsigned)code,running_version);
+                     running_version,(unsigned)code,running_folder);
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,"Minecraft stopped",message,window);
     }
 }
@@ -144,8 +144,10 @@ static bool launch(Installation *g,const Account *a,Spawn spawn) {
     if(child || !a->token || !*a->token || !*a->name || !*a->id || !*a->client_id ||
        SDL_GetTicks()>=a->expires || g->error || !SDL_GetAtomicInt(&g->done) ||
        SDL_GetAtomicInt(&g->cancel) || !*g->classpath) return false;
-    bool legacy=!strcmp(g->version,"1.8");
-    if(!legacy && strcmp(g->version,"26.4")) return false;
+    bool custom=*g->instance_id!=0;
+    bool legacy=custom?g->java_major==8:!strcmp(g->version,"1.8");
+    if(custom && !*g->main_class) return false;
+    if(!custom && !legacy && strcmp(g->version,"26.4")) return false;
     char paths[6][1200],options[6][1250];
     const char *keys[]={"java.io.tmpdir","java.library.path","jna.tmpdir",
                        "org.lwjgl.system.SharedLibraryExtractPath","io.netty.native.workdir","log4j.configurationFile"};
@@ -174,14 +176,21 @@ static bool launch(Installation *g,const Account *a,Spawn spawn) {
 #ifdef __APPLE__
     args[n++]="-XstartOnFirstThread";
 #endif
-    if(!legacy) {
+    if(custom?g->java_major>=25:!legacy) {
         args[n++]="-XX:StackShadowPages=32";
         args[n++]="--enable-native-access=ALL-UNNAMED";
         args[n++]="--add-exports";
         args[n++]="java.base/jdk.internal.misc=ALL-UNNAMED";
     }
+    char forge[3][1280];
+    if(*g->forge_installer) {
+        SDL_snprintf(forge[0],sizeof forge[0],"-Dforgewrapper.librariesDir=%s",g->libraries);
+        SDL_snprintf(forge[1],sizeof forge[1],"-Dforgewrapper.installer=%s",g->forge_installer);
+        SDL_snprintf(forge[2],sizeof forge[2],"-Dforgewrapper.minecraft=%s",g->client_jar);
+        for(int i=0;i<3;i++) args[n++]=forge[i];
+    }
     args[n++]="-cp"; args[n++]=g->classpath;
-    args[n++]="net.minecraft.client.main.Main";
+    args[n++]=custom?g->main_class:"net.minecraft.client.main.Main";
     args[n++]="--username"; args[n++]=a->name;
     args[n++]="--version"; args[n++]=g->version;
     args[n++]="--gameDir"; args[n++]=g->instance;
@@ -215,6 +224,9 @@ static bool launch(Installation *g,const Account *a,Spawn spawn) {
             args[n++]="--quickPlayMultiplayer"; args[n++]=g->server;
         }
     }
+    char loader[sizeof g->loader_args];
+    SDL_strlcpy(loader,g->loader_args,sizeof loader);
+    if(custom && !split_args(loader,args,&n,255)) return false;
     if(!split_args(game,args,&n,255)) return false;
     return spawn(g->instance,args);
 }
@@ -230,6 +242,8 @@ bool start_game(Installation *g,const Account *a) {
         return false;
     }
     SDL_strlcpy(running_version,g->version,sizeof running_version);
+    if(*g->instance_id) SDL_snprintf(running_folder,sizeof running_folder,"%s/.minecraft",g->instance_id);
+    else SDL_strlcpy(running_folder,g->version,sizeof running_folder);
     record_outcome(running_version,"started",0);
     SDL_strlcpy(post_command,prefs.field[POST],sizeof post_command);
     return true;

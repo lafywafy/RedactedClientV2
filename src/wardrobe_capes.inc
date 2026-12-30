@@ -79,6 +79,7 @@ bool wardrobe_capes(const Account *session)
         SDL_memcpy(capes.items,session->capes,capes.count*sizeof *capes.items);
         for(int i=0;i<capes.count;i++) if(capes.items[i].active) capes.active=i+1;
         capes.selected=capes.active;
+        if(category==CAPES && capes.selected) model_turn_to(true);
         next_cape=0;
     }
 
@@ -100,11 +101,6 @@ bool wardrobe_capes(const Account *session)
     return changed;
 }
 
-bool wardrobe_cape_preview(void)
-{
-    return category==CAPES && capes.selected>0;
-}
-
 SDL_Texture *wardrobe_cape(bool preview)
 {
     int index=preview && category==CAPES?capes.selected:capes.active;
@@ -115,6 +111,7 @@ static void select_cape(int index)
 {
     if(index<0 || index>capes.count) return;
     capes.selected=index;
+    model_turn_to(index>0);
     capes.first=SDL_clamp(capes.first,index/3-SDL_max(1,capes.rows)+1,index/3);
     until=0;
 }

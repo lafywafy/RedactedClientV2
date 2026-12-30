@@ -34,7 +34,7 @@ static int merge_lists(ServerList lists[3],const Server **result)
         return available->count;
     }
     bool changed[2]={!same_list(&lists[0],base),!same_list(&lists[1],base)};
-    int first=changed[0]!=changed[1]?changed[1]:selected;
+    int first=changed[0]!=changed[1]?changed[1]:prefs.version_index;
     if(!base->exists && lists[1-first].info.modify_time>lists[first].info.modify_time)
         first=1-first;
     const ServerList *primary=&lists[first],*other=&lists[1-first];
@@ -189,13 +189,13 @@ static void refresh_servers(void)
     SDL_free(rows);
     release_lists(lists);
     if(!ok) {
-        if(!servers.bytes && !load_list(&servers,selected)) servers.count=0;
+        if(!servers.bytes && !load_list(&servers,prefs.version_index)) servers.count=0;
         servers.failed=true;
         return;
     }
     int page=servers.page;
     free_servers();
-    servers.failed=!load_list(&servers,selected);
+    servers.failed=!load_list(&servers,prefs.version_index);
     if(servers.failed) servers.count=0;
     servers.page=SDL_min(page,SDL_max(0,servers.count-1)/PAGE_SIZE);
     servers.next=SDL_GetTicks()+750;

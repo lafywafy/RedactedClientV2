@@ -58,6 +58,11 @@ launch-[0-9]*.txt
 /mods/
 /screenshots/
 servers.dat*
+server-sync.dat*
+server-icons/
+instance.json
+mmc-pack.json
+*.mrpack
 *.part
 
 # Build trees, downloaded toolchains and generated CMake files
@@ -110,7 +115,14 @@ build.ninja
 /inventory-fixture/
 /settings-sandbox/
 /test-natives/
+/test-custom/
+/fixture/
 /preview.png
+/popular-mods.png
+/new-instance.png
+/new-pack.png
+/new-setup.png
+/new-mods.png
 logs/
 crash-reports/
 *.log

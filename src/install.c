@@ -358,12 +358,19 @@ static bool install_java(Setup *s,bool legacy) {
     return ok && fmt(g->java,"%s/%s/" JAVA_BIN,s->root,runtime) && SDL_GetPathInfo(g->java,NULL);
 }
 
+#include "modded.inc"
+
 static const char *install(Setup *s) {
     Installation *g=s->game;
     const char *v=g->version;
     bool legacy=!strcmp(v,"1.8");
     if(SDL_GetAtomicInt(&g->cancel)) return "Launch canceled.";
-    if(!legacy && strcmp(v,"26.4")) return "Unknown Minecraft version.";
+    bool custom=*g->instance_id!=0;
+    if(custom) {
+        if(strlen(g->instance_id)!=29 || strncmp(g->instance_id,"user-",5) ||
+           strspn(g->instance_id+5,"0123456789abcdef")!=24 || !safe(v) || strspn(v,"0123456789.")!=strlen(v))
+            return "Invalid instance profile.";
+    } else if(!legacy && strcmp(v,"26.4")) return "Unknown Minecraft version.";
     char *root=SDL_GetPrefPath(NULL,"Redacted Client V2");
     if(!root) return "Cannot open the application data directory.";
     size_t n=strlen(root);
@@ -374,7 +381,8 @@ static const char *install(Setup *s) {
     if(!ok) return "Application data path too long.";
     char *last=strrchr(s->root,'/');
     if(!last || !fmt(s->old,"%.*s/Redacted Client",(int)(last-s->root),s->root) ||
-       !fmt(s->cache,"%s/instances/%s",s->old,v) || !fmt(g->instance,"%s/instances/%s",s->root,v) ||
+       !fmt(s->cache,"%s/instances/%s",s->old,v) ||
+       !fmt(g->instance,"%s/instances/%s%s",s->root,custom?g->instance_id:v,custom?"/.minecraft":"") ||
        !fmt(g->assets,"%s/assets",s->root) || !fmt(g->natives,"%s/natives",g->instance) ||
        !SDL_CreateDirectory(g->natives)) return "Cannot create the instance directory.";
     if(g->runtime_only) return install_java(s,legacy)?NULL:"Java installation failed.";
@@ -383,17 +391,25 @@ static const char *install(Setup *s) {
     (void)fmt(url,META "%s/%s.json",hash,v);
     (void)fmt(path,"%s/versions/%s/%s.json",g->instance,v,v);
     (void)fmt(prior,"%s/versions/%s/%s.json",s->cache,v,v);
-    if(!fetch(g,s->curl,path,prior,url,hash)) return "Could not verify the version manifest.";
+    bool ready=custom?release_manifest(s,path,prior):fetch(g,s->curl,path,prior,url,hash);
+    if(!ready) return "Could not verify the version manifest.";
     cJSON *version=read_json(path),*index=NULL;
     const char *error="Unexpected Minecraft version manifest.";
     if(strcmp(str(version,"id"),v) || strcmp(str(version,"mainClass"),"net.minecraft.client.main.Main")) goto end;
+    if(custom) {
+        cJSON *major=get(get(version,"javaVersion"),"majorVersion");
+        g->java_major=cJSON_IsNumber(major)?major->valueint:8;
+        error="Could not verify the mod loader or its libraries. Check your connection and instance profile.";
+        if(!prepare_loader(s)) goto end;
+    }
     error="Could not install Minecraft libraries or natives. Close any running instance and retry.";
     if(!install_libraries(s,version)) goto end;
     cJSON *client=get(get(version,"downloads"),"client");
     (void)fmt(path,"%s/versions/%s/%s.jar",g->instance,v,v);
     (void)fmt(prior,"%s/versions/%s/%s.jar",s->cache,v,v);
     error="Could not verify the Minecraft client.";
-    if(!fetch(g,s->curl,path,prior,str(client,"url"),str(client,"sha1")) || !append_cp(g,path)) goto end;
+    if(!fetch(g,s->curl,path,prior,str(client,"url"),str(client,"sha1")) ||
+       !fmt(g->client_jar,"%s",path) || !append_cp(g,path)) goto end;
     cJSON *log=get(get(get(version,"logging"),"client"),"file");
     const char *filename=str(log,"id");
     error="Could not verify Mojang's logging configuration.";
@@ -412,7 +428,10 @@ static const char *install(Setup *s) {
     stage(g,JAVA,0);
     error=legacy?"Java 8 installation failed. Check REDACTED_JAVA_8 or your connection.":
                  "Java 25 installation failed. Check REDACTED_JAVA_25 or your connection.";
-    if(!install_java(s,legacy)) goto end;
+    if(custom) {
+        error="Could not verify the Java runtime required by this instance.";
+        if(!runtime_for_release(s,version)) goto end;
+    } else if(!install_java(s,legacy)) goto end;
     error=NULL;
 end:
     cJSON_Delete(index);

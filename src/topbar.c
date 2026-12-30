@@ -10,8 +10,67 @@
 #include "inventory.h"
 #include "launch.inc"
 static void *arena;
-static SDL_Texture *logo, *labels[4];
-static const char *names[]={"Wardrobe","Home","Shop","Microsoft login"};
+enum { TAB_HOME, TAB_VERSION, TAB_WARDROBE, TAB_SHOP, TAB_COUNT };
+static const int tab_page[TAB_COUNT]={HOME,HOME,WARDROBE,SHOP};
+static const char *names[]={"Home","Version","Wardrobe","Shop","Microsoft login"};
+static SDL_Texture *logo,*labels[SDL_arraysize(names)],*versions_title;
+
+// Store depth in viewport heights so resizing preserves the current position.
+static struct {
+    float depth,from,target,elapsed;
+    bool moving;
+    int pixels;
+} home_scroll;
+
+static void scroll_home(float target,bool animate)
+{
+    dismiss_play_controls();
+    home_scroll.from=home_scroll.depth;
+    home_scroll.target=target;
+    home_scroll.elapsed=0;
+    home_scroll.moving=animate && home_scroll.depth!=target;
+    if(!home_scroll.moving) home_scroll.depth=target;
+}
+
+bool home_scrolling(void) { return page==HOME && home_scroll.moving; }
+
+int home_offset(int height,float frame_seconds)
+{
+    if(home_scroll.moving) {
+        home_scroll.elapsed+=frame_seconds;
+        float t=SDL_min(1.f,home_scroll.elapsed/.6f);
+        float ease=t*t*(3-2*t);
+        home_scroll.depth=home_scroll.from+(home_scroll.target-home_scroll.from)*ease;
+        if(t>=1) {
+            home_scroll.depth=home_scroll.target;
+            home_scroll.moving=false;
+        }
+    }
+    home_scroll.pixels=(int)SDL_roundf(height*home_scroll.depth);
+    return home_scroll.pixels;
+}
+
+static void select_tab(int tab,bool from_home)
+{
+    select_page(tab_page[tab]);
+    scroll_home(tab==TAB_VERSION?1.f:0.f,from_home && page==HOME);
+}
+
+void show_versions(void)
+{
+    select_tab(TAB_VERSION,false);
+}
+
+static int active_tab(void)
+{
+    if(page==HOME) {
+        float depth=home_scroll.moving?home_scroll.target:home_scroll.depth;
+        return depth>=.5f?TAB_VERSION:TAB_HOME;
+    }
+    if(page==WARDROBE) return TAB_WARDROBE;
+    if(page==SHOP) return TAB_SHOP;
+    return -1;
+}
 
 bool init_bar(SDL_Renderer *r, SDL_Surface *icon)
 {
@@ -19,10 +78,12 @@ bool init_bar(SDL_Renderer *r, SDL_Surface *icon)
     init_nametags();
     logo=SDL_CreateTextureFromSurface(r,icon);
     if (!logo) return false;
-    for(int i=0;i<4;i++) {
-        labels[i]=caption(r,names[i],i==3?28:29);
+    for(int i=0;i<SDL_arraysize(names);i++) {
+        labels[i]=caption(r,names[i],i==TAB_COUNT?28:29);
         if(!labels[i]) return false;
     }
+    versions_title=caption(r,"Versions",80);
+    if(!versions_title) return false;
     shop_title=caption(r,"Come back later",52);
     SDL_Surface *atlas=skin_default();
     if(!atlas) return false;
@@ -37,10 +98,12 @@ bool init_bar(SDL_Renderer *r, SDL_Surface *icon)
 }
 
 static void shutdown_options(void);
+static void shutdown_creator(void);
 static void close_account_menu(void);
 static void clear_device_prompt(void);
 void destroy_bar(void)
 {
+    shutdown_creator();
     if(head_worker) {
         SDL_SetAtomicInt(&head_job.cancel,1);
         SDL_WaitThread(head_worker,NULL);
@@ -59,9 +122,10 @@ void destroy_bar(void)
     destroy_nametags();
     SDL_DestroyTexture(skin);
     SDL_DestroyTexture(shop_title);
+    SDL_DestroyTexture(versions_title);
     SDL_free(arena);
     SDL_DestroyTexture(logo);
-    for (int i=0;i<4;i++) SDL_DestroyTexture(labels[i]);
+    for (int i=0;i<SDL_arraysize(labels);i++) SDL_DestroyTexture(labels[i]);
     if (TTF_WasInit()) TTF_Quit();
 }
 
@@ -73,7 +137,7 @@ static void picture(SDL_Texture *texture,float w,float h)
 }
 
 // Store Clay bounds in window coordinates so native hit testing stays independent of rendering.
-enum { NONE, MINIMIZE, MAXIMIZE, CLOSE, LOGO, LOGIN, FIRST_TAB, COUNT=FIRST_TAB+3 };
+enum { NONE, MINIMIZE, MAXIMIZE, CLOSE, LOGO, LOGIN, FIRST_TAB, COUNT=FIRST_TAB+TAB_COUNT };
 static SDL_FRect bounds[COUNT];
 static float bar_height;
 static int pressed;
@@ -81,6 +145,7 @@ static int pressed;
 static int button_at(float x,float y);
 #include "options.inc"
 #include "account_menu.inc"
+#include "creator.inc"
 
 static int button_at(float x,float y)
 {
@@ -92,6 +157,7 @@ static int button_at(float x,float y)
 
 SDL_HitTestResult SDLCALL bar_hit_test(SDL_Window *window,const SDL_Point *p,void *data)
 {
+    if(creator.open) return SDL_HITTEST_NORMAL;
     if(SDL_GetWindowFlags(window)&SDL_WINDOW_FULLSCREEN) return SDL_HITTEST_NORMAL;
     (void)data;
     if(p->y>=0 && p->y<bar_height && !button_at(p->x,p->y))
@@ -107,17 +173,37 @@ static void toggle_maximize(SDL_Window *window)
 bool handle_bar_event(SDL_Window *window,const SDL_Event *e)
 {
     if(device_event(window,e)) return true;
+    if(creator.open && creator_event(window,e)) return true;
     if(account_menu_event(window,e)) return true;
     if(wardrobe_event(window,e,page==WARDROBE,&session,worker!=NULL)) return true;
     if(options_event(window,e)) return true;
-    if(page==HOME && play_event(e)) {
+    bool pointer=e->type==SDL_EVENT_MOUSE_BUTTON_DOWN || e->type==SDL_EVENT_MOUSE_BUTTON_UP;
+    bool header=pointer && e->button.y<bar_height;
+    if(header && page==HOME) dismiss_play_controls();
+    if(page==HOME && home_scroll.depth>0 && !home_scroll.moving && !header && instance_event(e)) return true;
+    bool surface=page==HOME && home_scroll.depth<1 && !header;
+    bool play_key=e->type==SDL_EVENT_KEY_DOWN && active_tab()!=TAB_HOME;
+    if(surface && !home_scroll.moving && !play_key && play_event(e)) {
+        if(play_popup_open() && home_scroll.depth>0) {
+            home_scroll.depth=home_scroll.target=0;
+            home_scroll.pixels=0;
+        }
         PlayRequest request=take_play_request();
         if(request) request_play(window,request);
         return true;
     }
-    if(page!=SHOP && page!=SETTINGS) model_event(e);
+    if(page==HOME && e->type==SDL_EVENT_MOUSE_WHEEL && e->wheel.y) {
+        if(play_popup_open()) return true;
+        float delta=e->wheel.direction==SDL_MOUSEWHEEL_FLIPPED?-e->wheel.y:e->wheel.y;
+        scroll_home(SDL_clamp(home_scroll.depth-delta*.12f,0.f,1.f),false);
+        return true;
+    }
+    if(surface || page==WARDROBE || e->type==SDL_EVENT_MOUSE_BUTTON_UP ||
+       e->type==SDL_EVENT_WINDOW_FOCUS_LOST) model_event(e);
     if(e->type==SDL_EVENT_KEY_DOWN && !e->key.repeat) {
-        if(e->key.key==SDLK_ESCAPE) select_page(HOME);
+        if(e->key.key==SDLK_ESCAPE) select_tab(TAB_HOME,false);
+        if(page==HOME && e->key.key==SDLK_PAGEDOWN) scroll_home(1,true);
+        if(page==HOME && e->key.key==SDLK_PAGEUP) scroll_home(0,true);
         if(e->key.key==SDLK_F11) toggle_maximize(window);
     }
     if(e->type==SDL_EVENT_WINDOW_MAXIMIZED && !(SDL_GetWindowFlags(window)&SDL_WINDOW_FULLSCREEN)) {
@@ -139,9 +225,10 @@ bool handle_bar_event(SDL_Window *window,const SDL_Event *e)
             if(target==CLOSE) return close_window(window);
             if(target==LOGO && !wardrobe_uploading()) {
                 if(page==WARDROBE) wardrobe_leave();
+                scroll_home(0,false);
                 open_options(window,0);
             }
-            if(target>=FIRST_TAB) select_page(target-FIRST_TAB);
+            if(target>=FIRST_TAB) select_tab(target-FIRST_TAB,page==HOME);
             if(target==LOGIN && !installer && !wardrobe_uploading()) {
                 if(worker || (!account && !parked_count)) login(window);
                 else if(can_change_account()) open_account_menu();
@@ -161,30 +248,31 @@ static void symbol(int i,float w,float h)
 
 static void layout_header(float w)
 {
-    float nav=68;
-    for(int i=0;i<3;i++) nav+=labels[i]->w*.5f;
-    float scale=SDL_min(1.f,.30f*w/nav);
-    float login=SDL_min(1.f,(.35f*w-128)/(39+labels[3]->w*.5f));
+    float nav=20*TAB_COUNT+4*(TAB_COUNT-1);
+    for(int i=0;i<TAB_COUNT;i++) nav+=labels[i]->w*.5f;
+    // At minimum width, use the spare space after the logo to keep tabs legible.
+    float right=SDL_max((w-nav)*.5f,268.f);
+    float login=SDL_min(1.f,(right-128)/(39+labels[TAB_COUNT]->w*.5f));
 
     CLAY({.layout={.sizing=BOX(w,56),.childAlignment=CENTER}}) {
-        CLAY({.layout={.sizing=BOX(w*.35f,56),.padding={.left=10},.childAlignment={.y=CLAY_ALIGN_Y_CENTER}}}) {
+        CLAY({.layout={.sizing=BOX(w-nav-right,56),.padding={.left=10},.childAlignment={.y=CLAY_ALIGN_Y_CENTER}}}) {
             CLAY({.id=CLAY_IDI("Button",LOGO),.layout={.sizing=BOX(42,42),.childAlignment=CENTER}}) { picture(logo,38,38); }
         }
-        CLAY({.layout={.sizing=BOX(w*.30f,56),.childAlignment=CENTER,.childGap=(uint16_t)SDL_roundf(4*scale)}}) {
-            for(int i=0;i<3;i++) {
-                float tw=labels[i]->w*.5f*scale;
-                CLAY({.id=CLAY_IDI("Button",FIRST_TAB+i),.layout={.sizing=BOX(tw+20*scale,34*scale),.childAlignment=CENTER}}) {
-                    picture(labels[i],tw,labels[i]->h*.5f*scale);
+        CLAY({.layout={.sizing=BOX(nav,56),.childAlignment=CENTER,.childGap=4}}) {
+            for(int i=0;i<TAB_COUNT;i++) {
+                float tw=labels[i]->w*.5f;
+                CLAY({.id=CLAY_IDI("Button",FIRST_TAB+i),.layout={.sizing=BOX(tw+20,34),.childAlignment=CENTER}}) {
+                    picture(labels[i],tw,labels[i]->h*.5f);
                 }
             }
         }
-        CLAY({.layout={.sizing=BOX(w*.35f,56),.padding={.right=8},.childAlignment={CLAY_ALIGN_X_RIGHT,CLAY_ALIGN_Y_CENTER}}}) {
+        CLAY({.layout={.sizing=BOX(right,56),.padding={.right=8},.childAlignment={CLAY_ALIGN_X_RIGHT,CLAY_ALIGN_Y_CENTER}}}) {
             if(account && !worker) {
                 CLAY({.id=CLAY_IDI("Button",LOGIN),.layout={.sizing=BOX(64,42)}}) {}
             } else {
-                CLAY({.id=CLAY_IDI("Button",LOGIN),.layout={.sizing=BOX((39+labels[3]->w*.5f)*login,34),.childAlignment=CENTER,.childGap=(uint16_t)SDL_roundf(8*login)}}) {
+                CLAY({.id=CLAY_IDI("Button",LOGIN),.layout={.sizing=BOX((39+labels[TAB_COUNT]->w*.5f)*login,34),.childAlignment=CENTER,.childGap=(uint16_t)SDL_roundf(8*login)}}) {
                     if(!account) symbol(0,15*login,15*login);
-                    picture(labels[3],labels[3]->w*.5f*login,labels[3]->h*.5f*login);
+                    picture(labels[TAB_COUNT],labels[TAB_COUNT]->w*.5f*login,labels[TAB_COUNT]->h*.5f*login);
                 }
             }
             CLAY({.layout={.sizing=BOX(4,1)}}) {}
@@ -208,6 +296,7 @@ static Clay_RenderCommandArray layout(float w,float h)
 
 bool poll_account(SDL_Window *window)
 {
+    bool created=poll_creator();
     if(wardrobe_poll(&session)) {
         apply_profile(SDL_GetRenderer(window),&session);
         changed=true;
@@ -219,7 +308,7 @@ bool poll_account(SDL_Window *window)
     bool heads_updated=poll_heads();
     bool prompt_changed=device_active()!=(device_label!=NULL);
     if(prompt_changed && device_label) clear_device_prompt();
-    return update_launch(window) || changed || capes_updated || heads_updated || prompt_changed;
+    return update_launch(window) || changed || capes_updated || heads_updated || prompt_changed || created;
 }
 
 bool draw_ui(SDL_Renderer *r,int width,int height,int scene_height)
@@ -229,8 +318,8 @@ bool draw_ui(SDL_Renderer *r,int width,int height,int scene_height)
         if(!account || worker) {
             SDL_Texture *label=caption(r,status,28);
             if(!label) return false;
-            SDL_DestroyTexture(labels[3]);
-            labels[3]=label;
+            SDL_DestroyTexture(labels[TAB_COUNT]);
+            labels[TAB_COUNT]=label;
         }
         changed=false;
     }
@@ -247,9 +336,27 @@ bool draw_ui(SDL_Renderer *r,int width,int height,int scene_height)
         }
     }
     int idx[]={0,1,2,2,1,3,2,3,4,4,3,5};
-    if (!SDL_RenderGeometry(r,NULL,v,6,idx,12)) return false;
     Clay_RenderCommandArray commands=layout(w,56+scene_height/s);
-    if(page==HOME) draw_play(r,s,logo);
+    if(page==HOME) {
+        int offset=home_scroll.pixels;
+        if(offset<scene_height) draw_play(r,s,logo,offset);
+        if(offset>0) {
+            int y=height+scene_height-offset;
+            draw_underground(r,width,y,scene_height,prefs.accent);
+            float unit=SDL_min(width/1100.f,scene_height/570.f);
+            float pad=SDL_roundf(40*unit);
+            SDL_FRect title={pad,y+SDL_roundf(28*unit),versions_title->w*.5f*unit,versions_title->h*.5f*unit};
+            SDL_FRect shadow=title;
+            shadow.y+=3*unit;
+            SDL_SetTextureColorMod(versions_title,25,12,23);
+            SDL_RenderTexture(r,versions_title,NULL,&shadow);
+            SDL_SetTextureColorMod(versions_title,255,255,255);
+            SDL_RenderTexture(r,versions_title,NULL,&title);
+            draw_instances(r,logo,width,y,unit);
+        }
+    }
+    if (!SDL_RenderGeometry(r,NULL,v,6,idx,12)) return false;
+    int tab=active_tab();
     SDL_Window *window=SDL_GetRenderWindow(r);
     float density=SDL_GetWindowPixelDensity(window);
     float unit=s/density;
@@ -301,8 +408,8 @@ bool draw_ui(SDL_Renderer *r,int width,int height,int scene_height)
             SDL_RenderLine(r,d.x,d.y+d.h-1,d.x+d.w-1,d.y);
         } else {
             if(!SDL_RenderTexture(r,data,NULL,&d)) return false;
-            if(page!=SETTINGS && data==labels[page]) {
-                float u=b.width*s*2/labels[page]->w;
+            if(tab>=0 && data==labels[tab]) {
+                float u=b.width*s*2/labels[tab]->w;
                 SDL_FRect line={SDL_roundf(d.x+(d.w-22*u)/2),SDL_roundf(height/2.f+14*u),22*u,3*u};
                 Uint32 linecolor=tint(0xff353d,prefs.accent);
                 SDL_SetRenderDrawColor(r,linecolor>>16,linecolor>>8,linecolor,255);
@@ -317,6 +424,7 @@ bool draw_ui(SDL_Renderer *r,int width,int height,int scene_height)
         mark(IC_DOWN,x+43*s,height*.5f,16*s,body);
     }
     if(account_menu.open) draw_account_menu(width,height,scene_height,density,mx,my);
+    if(creator.open) draw_creator(width,height+scene_height,density);
     if(device_active()) draw_device_prompt(width,height,scene_height,density,mx,my);
     return true;
 }

@@ -7,3 +7,4 @@ void draw_home_details(SDL_Renderer *renderer,int w,int h,float foot,int theme,f
 void draw_fireflies(SDL_Renderer *r,float width,float foot,float unit,int theme,float time,int count);
 SDL_FRect sign_bounds(void);
 void destroy_clearing(void);
+void draw_underground(SDL_Renderer *renderer,int width,int y,int height,int theme);

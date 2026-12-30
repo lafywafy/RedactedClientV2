@@ -1,4 +1,5 @@
 #include "model.h"
+#include <math.h>
 
 typedef struct { float x,y,z; } Point;
 typedef struct { float x; int y,w,h,d,u,v; bool mirror; } Part;
@@ -8,10 +9,41 @@ typedef struct {
     float x,y,scale,sn,cs,time,atlas_height;
     float yaw_s,yaw_c,pitch_s,pitch_c;
 } Mesh;
-// Only user input changes the shared Home and Wardrobe orientation.
+// Keep the Wardrobe turn separate from the shared manual rotation.
 static float angle=-.43f;
 static bool dragging;
 static SDL_FRect area;
+static struct {
+    float offset, start, distance, started;
+    bool active;
+} turn;
+
+void model_turn_to(bool back)
+{
+    float target=back?SDL_PI_F:0;
+    turn.start=turn.offset;
+    turn.distance=remainderf(target-angle-turn.offset,2*SDL_PI_F);
+    turn.started=-1;
+    turn.active=true;
+    dragging=false;
+}
+
+void model_clear_turn(void)
+{
+    SDL_zero(turn);
+}
+
+static float model_rotation(float time)
+{
+    if(turn.active) {
+        if(turn.started<0) turn.started=time;
+        float progress=SDL_clamp((time-turn.started)/.45f,0.f,1.f);
+        float eased=progress*progress*(3-2*progress);
+        turn.offset=turn.start+turn.distance*eased;
+        turn.active=progress<1;
+    }
+    return angle+turn.offset;
+}
 
 void model_event(const SDL_Event *e)
 {
@@ -19,6 +51,7 @@ void model_event(const SDL_Event *e)
     if(e->type==SDL_EVENT_MOUSE_BUTTON_DOWN && e->button.button==SDL_BUTTON_LEFT) {
         SDL_FPoint p={e->button.x,e->button.y};
         dragging=SDL_PointInRectFloat(&p,&area);
+        if(dragging) turn.active=false;
     }
     if(e->type==SDL_EVENT_MOUSE_BUTTON_UP && dragging && e->button.button==SDL_BUTTON_LEFT) {
         dragging=false;
@@ -26,6 +59,7 @@ void model_event(const SDL_Event *e)
     if(e->type==SDL_EVENT_MOUSE_MOTION && dragging)
         angle+=e->motion.xrel*SDL_PI_F/area.w;
     if(e->type==SDL_EVENT_KEY_DOWN && (e->key.key==SDLK_LEFT || e->key.key==SDLK_RIGHT)) {
+        turn.active=false;
         angle+=(e->key.key==SDLK_LEFT?-1:1)*SDL_PI_F/12;
     }
 }
@@ -140,7 +174,7 @@ void draw_thumbnail(SDL_Renderer *r,SDL_Texture *skin,bool slim,bool layers,SDL_
 
 float draw_model(SDL_Renderer *r,SDL_Texture *skin,bool slim,bool layers,float center,int w,int h,float t,bool follow)
 {
-    return draw_model_with_cape(r,skin,NULL,slim,layers,center,w,h,t,follow,false);
+    return draw_model_with_cape(r,skin,NULL,slim,layers,center,w,h,t,follow);
 }
 
 static void draw_cape(SDL_Renderer *r,SDL_Texture *cape,Mesh *model)
@@ -165,10 +199,10 @@ static void draw_cape(SDL_Renderer *r,SDL_Texture *cape,Mesh *model)
 }
 
 float draw_model_with_cape(SDL_Renderer *r,SDL_Texture *skin,SDL_Texture *cape,bool slim,
-    bool layers,float center,int w,int h,float t,bool follow,bool show_back)
+    bool layers,float center,int w,int h,float t,bool follow)
 {
     float s=model_scale(w,h);
-    float rotation=angle+(show_back?SDL_PI_F:0);
+    float rotation=model_rotation(t);
     Mesh m={.atlas_height=skin->h,.x=center,.y=h*.5f-16*s,.scale=s,.sn=SDL_sinf(rotation),.cs=SDL_cosf(rotation),.time=t};
     SDL_Rect viewport;
     SDL_GetRenderViewport(r,&viewport);

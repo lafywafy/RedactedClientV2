@@ -4,6 +4,9 @@
 typedef enum { PREPARING, LIBRARIES, ASSETS, JAVA, STARTING } InstallStage;
 typedef struct {
     const char *version;
+    char instance_id[40],game_version[32],main_class[160],loader_args[2048];
+    char forge_installer[1200],client_jar[1200],libraries[1200];
+    int java_major;
     char server[260];
     bool runtime_only;
     char java_home[1024];

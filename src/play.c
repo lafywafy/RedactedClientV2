@@ -6,7 +6,6 @@
 #include "../vendor/clay.h"
 
 enum { OUTSIDE, PLAY_FACE, SWITCH, SIGN, JOIN_PANEL, JOIN_BUTTON, FORGET_BUTTON, PANEL, FIRST_ROW };
-static const char *versions[]={"1.8","26.4"};
 static SDL_Texture *play_text,*numbers[2];
 static SDL_FRect hits[FIRST_ROW+2];
 static SDL_Window *window;
@@ -16,7 +15,7 @@ static char query[32];
 static bool opened,query_dirty;
 static int cursor;
 static int visible[2],matches;
-static int selected,pressed;
+static int pressed;
 static bool focused,cancellable;
 static PlayRequest requested;
 static char activity[64];
@@ -30,7 +29,19 @@ PlayRequest take_play_request(void)
     return result;
 }
 
-const char *selected_version(void) { return versions[selected]; }
+static char instance_game[32],instance_name[120];
+static SDL_Texture *instance_label;
+const char *selected_version(void) { return *prefs.instance_id?instance_game:versions[prefs.version_index]; }
+
+static void select_version(int index)
+{
+    if(index==prefs.version_index && !*prefs.instance_id) return;
+    prefs.instance_id[0]=0;
+    SDL_DestroyTexture(instance_label);
+    instance_label=NULL;
+    prefs.version_index=index;
+    save_settings(&prefs);
+}
 
 static SDL_Texture *label(SDL_Renderer *r,TTF_Font *font,const char *text)
 {
@@ -40,6 +51,10 @@ static SDL_Texture *label(SDL_Renderer *r,TTF_Font *font,const char *text)
     SDL_DestroySurface(surface);
     return texture;
 }
+
+static bool init_instances(SDL_Renderer *r);
+static void destroy_instances(void);
+static void blur_instances(void);
 
 bool init_play(SDL_Renderer *r)
 {
@@ -64,7 +79,7 @@ bool init_play(SDL_Renderer *r)
     subtitle=label(r,search_font,"Redacted Client");
     hint=label(r,search_font,"Search versions...");
     empty=label(r,search_font,"No matching versions");
-    return play_text && numbers[0] && numbers[1] && titles[0] && titles[1] && subtitle && hint && empty && cancel_text;
+    return play_text && numbers[0] && numbers[1] && titles[0] && titles[1] && subtitle && hint && empty && cancel_text && init_instances(r);
 }
 
 static bool editing,replace_address;
@@ -88,6 +103,9 @@ static struct { char text[320]; SDL_Texture *texture; } join_text[JOIN_TEXT_COUN
 
 void destroy_play(void)
 {
+    SDL_DestroyTexture(instance_label);
+    instance_label=NULL;
+    destroy_instances();
     stop_icons();
     free_servers();
     if(opened || editing) SDL_StopTextInput(window);
@@ -148,7 +166,7 @@ static void filter_versions(void)
         SDL_snprintf(title,sizeof title,"Minecraft %s Redacted Client",versions[i]);
         if(!query[0] || SDL_strcasestr(title,query)) visible[matches++]=i;
     }
-    cursor=query[0]?0:selected;
+    cursor=query[0]?0:prefs.version_index;
     query_dirty=true;
 }
 
@@ -264,23 +282,35 @@ void play_status(const char *text,int progress,bool cancel)
     }
 }
 
+void dismiss_play_controls(void)
+{
+    blur_instances();
+    pressed=OUTSIDE;
+    focused=false;
+    if(opened) menu(false);
+    if(editing) edit_join(false);
+}
+
+bool play_popup_open(void) { return opened || editing; }
+
 bool play_event(const SDL_Event *e)
 {
-    if(e->type==SDL_EVENT_WINDOW_FOCUS_LOST) {
-        pressed=OUTSIDE;
-        focused=false;
-        if(opened) menu(false);
-        if(editing) edit_join(false);
-    }
+    if(e->type==SDL_EVENT_WINDOW_FOCUS_LOST) dismiss_play_controls();
     if(editing) return join_event(e);
     if(!opened && !*activity && e->type==SDL_EVENT_KEY_DOWN && !e->key.repeat &&
        e->key.key==SDLK_J && (e->key.mod&(SDL_KMOD_CTRL|SDL_KMOD_GUI))) {
         edit_join(true);
         return true;
     }
-    if(e->type==SDL_EVENT_MOUSE_WHEEL && hit(e->wheel.mouse_x,e->wheel.mouse_y)>=SIGN && !opened && !*activity) {
-        if(e->wheel.y) change_page(e->wheel.y>0?-1:1);
-        return true;
+    if(e->type==SDL_EVENT_MOUSE_WHEEL && servers.count>PAGE_SIZE && !opened && !*activity) {
+        SDL_FRect board=sign_bounds();
+        SDL_FPoint point={e->wheel.mouse_x,e->wheel.mouse_y};
+        if(SDL_PointInRectFloat(&point,&board) && e->wheel.y) {
+            int before=servers.page;
+            float delta=e->wheel.direction==SDL_MOUSEWHEEL_FLIPPED?-e->wheel.y:e->wheel.y;
+            change_page(delta>0?-1:1);
+            return before!=servers.page;
+        }
     }
     if(e->type==SDL_EVENT_MOUSE_BUTTON_DOWN && e->button.button==SDL_BUTTON_RIGHT) {
         int target=hit(e->button.x,e->button.y);
@@ -309,7 +339,7 @@ bool play_event(const SDL_Event *e)
             } else if((key==SDLK_DOWN || key==SDLK_UP) && matches)
                 cursor=(cursor+(key==SDLK_DOWN?1:matches-1))%matches;
             else if(key==SDLK_RETURN && matches && !e->key.repeat) {
-                selected=visible[cursor];
+                select_version(visible[cursor]);
                 menu(false);
             }
             return true;
@@ -361,7 +391,7 @@ bool play_event(const SDL_Event *e)
                 return true;
             } else if(target==SWITCH) menu(!opened);
             else if(target>=FIRST_ROW) {
-                selected=target-FIRST_ROW;
+                select_version(target-FIRST_ROW);
                 menu(false);
             } else if(target==PLAY_FACE) {
                 if(opened) menu(false);
@@ -477,7 +507,7 @@ static void draw_menu(SDL_Renderer *r,SDL_Texture *logo,float x,float end,float 
         bool hot=SDL_GetMouseFocus()==window && SDL_PointInRectFloat(&point,&hits[FIRST_ROW+i]);
         if(hot || cursor==i)
             block(r,left+9*s,row,w-18*s,57*s,hot?0x463039:0x32232d,255);
-        if(id==selected) {
+        if(!*prefs.instance_id && id==prefs.version_index) {
             block(r,left+9*s,row,3*s,57*s,0xff4049,255);
             for(int j=0;j<9;j++)
                 block(r,left+w-(40-j*2)*s,row+(30-SDL_abs(j-2)*2)*s,3*s,3*s,0xff6268,255);
@@ -608,13 +638,15 @@ static void draw_join(SDL_Renderer *r,float density,float s,int hover)
     }
 }
 
-void draw_play(SDL_Renderer *r,float scale,SDL_Texture *logo)
+#include "instances.inc"
+
+void draw_play(SDL_Renderer *r,float scale,SDL_Texture *logo,int offset)
 {
 
     float density=SDL_GetWindowPixelDensity(window);
     Clay_BoundingBox p=Clay_GetElementData(CLAY_ID("Play")).boundingBox;
     Clay_BoundingBox v=Clay_GetElementData(CLAY_ID("Version")).boundingBox;
-    float x=SDL_roundf(p.x*scale),y=SDL_roundf(p.y*scale);
+    float x=SDL_roundf(p.x*scale),y=SDL_roundf(p.y*scale)-offset;
     float seam=SDL_roundf(v.x*scale),end=SDL_roundf((v.x+v.width)*scale);
     float h=SDL_roundf(p.height*scale);
     SDL_FRect left={x,y,seam-x,h},right={seam,y,end-seam,h};
@@ -640,11 +672,14 @@ void draw_play(SDL_Renderer *r,float scale,SDL_Texture *logo)
     Uint32 face=tint(0xee3038,prefs.accent);
     bool bright=(face>>16)*24+((face>>8)&255)*66+(face&255)*10>14500;
     Uint32 ink=bright?0x120a10:0xfff9f2;
+    if(*prefs.instance_id && !instance_label) instance_label=label(r,search_font,instance_name);
+    SDL_Texture *selection=*prefs.instance_id && instance_label?instance_label:numbers[prefs.version_index];
+    float selection_size=SDL_min(.46f*unit,(right.w-12*unit)/selection->w);
     SDL_SetTextureColorMod(activity_text?activity_text:play_text,bright?18:255,bright?12:255,bright?18:255);
     if(activity_text) {
         float size=SDL_min(.53f*unit,(left.w-18*unit)/activity_text->w);
         centered(r,activity_text,center,cy,size);
-        centered(r,cancellable?cancel_text:numbers[selected],seam+right.w/2,vy,(cancellable?.53f:.46f)*unit);
+        centered(r,cancellable?cancel_text:selection,seam+right.w/2,vy,cancellable?.53f*unit:selection_size);
         if(percent>=0) {
             block(r,x+6*px,y+h-6*px,left.w-12*px,2*px,0x650b1c,220);
             block(r,x+6*px,y+h-6*px,(left.w-12*px)*percent/100.f,2*px,0xffefe8,255);
@@ -657,7 +692,12 @@ void draw_play(SDL_Renderer *r,float scale,SDL_Texture *logo)
         block(r,SDL_roundf(center-47*unit)+i*dot,SDL_roundf(py-(4.5f-i)*dot),
               dot,(9-2*i)*dot,ink,255);
     centered(r,play_text,center+14*unit,py,.48f*unit);
-    centered(r,numbers[selected],seam+right.w/2,vy,.46f*unit);
+    centered(r,selection,seam+right.w/2,vy,selection_size);
+    if(switch_down==false && hover==SWITCH && !opened && *prefs.instance_id) {
+        float size=SDL_min(.55f*unit,(end-x-16*unit)/selection->w);
+        block(r,x,y-34*unit,end-x,30*unit,0x15121c,245);
+        centered(r,selection,(x+end)/2,y-19*unit,size);
+    }
     if(focused) {
         block(r,seam+right.w*.31f,y+h-5*px,right.w*.38f,px,0xffe6dc,255);
     }

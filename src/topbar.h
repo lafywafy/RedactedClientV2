@@ -14,3 +14,6 @@ void open_options(SDL_Window *w,int index);
 void draw_options(SDL_Renderer *r,SDL_Texture *trees,int width,int h,int bar,float time);
 bool poll_account(SDL_Window *window);
 void restore_accounts(SDL_Window *window);
+int home_offset(int height,float frame_seconds);
+bool home_scrolling(void);
+void show_versions(void);

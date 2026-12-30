@@ -35,7 +35,9 @@ static void request_play(SDL_Window *w,PlayRequest request)
     }
     // Keep a Quick Join address tied to this request through asynchronous sign-in.
     SDL_zero(installation);
-    installation.version=selected_version();
+    SDL_strlcpy(installation.instance_id,prefs.instance_id,sizeof installation.instance_id);
+    SDL_strlcpy(installation.game_version,selected_version(),sizeof installation.game_version);
+    installation.version=installation.game_version;
     if(request==PLAY_JOIN) {
         const char *server=selected_server();
         if(!valid_server_address(server)) return;

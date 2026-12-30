@@ -295,7 +295,7 @@ static bool options_event(SDL_Window *w,const SDL_Event *e) {
             if(b>=FIRST_TAB || b==LOGO || (b==LOGIN && !account && !parked_count)) {
                 if(e->type==SDL_EVENT_MOUSE_BUTTON_UP) {
                     if(b==LOGIN) navigate(ACCOUNTS);
-                    else { leave_options(); if(b>=FIRST_TAB) select_page(b-FIRST_TAB); }
+                    else { leave_options(); if(b>=FIRST_TAB) select_tab(b-FIRST_TAB,false); }
                 }
                 return true;
             }

@@ -1,4 +1,5 @@
 #include "play.h"
+#include "catalog.h"
 #include "topbar.h"
 #include "auth.h"
 #include "settings.h"
@@ -11,7 +12,7 @@ extern SDL_Surface *launcher_icon;
 typedef struct { float x, y, phase, speed; int size; } Mote;
 static Mote dust[320];
 
-static bool draw(SDL_Renderer *r, SDL_Texture *pines, float time)
+static bool draw(SDL_Renderer *r, SDL_Texture *pines, float time,float frame_seconds)
 {
     int w,h;
     if (!SDL_GetRenderOutputSize(r,&w,&h)) return false;
@@ -25,8 +26,10 @@ static bool draw(SDL_Renderer *r, SDL_Texture *pines, float time)
         draw_options(r,pines,w,h,bar,time);
         return draw_ui(r,w,bar,h);
     }
-    SDL_Rect scene={0,bar,w,h};
-    SDL_SetRenderViewport(r,&scene);
+    int offset=current_page()==HOME?home_offset(h,frame_seconds):0;
+    if(offset==h) return draw_ui(r,w,bar,h);
+    SDL_Rect scene={0,bar-offset,w,h};
+    if(!SDL_SetRenderViewport(r,&scene)) return false;
     // V1 home gradient, expressed as adjacent pairs of triangles.
     bool wardrobe=current_page()==WARDROBE;
     const float clearing[]={0,.12f,.25f,.41f,.56f,1};
@@ -114,6 +117,8 @@ int main(int argc,char **argv)
         launcher_icon=icon;
     }
     load_settings(window);
+    init_catalog_key();
+    restore_instance();
     if(!preview) {
         enable_server_icons();
         restore_accounts(window);
@@ -136,12 +141,12 @@ int main(int argc,char **argv)
     if (!preview && !SDL_SetWindowHitTest(window,bar_hit_test,NULL))
         SDL_Log("Native title-bar dragging unavailable: %s",SDL_GetError());
     float time=0;
+    if(preview && argc>2 && !SDL_strcmp(argv[2],"versions")) show_versions();
     if(preview && argc>2 && !SDL_strcmp(argv[2],"wardrobe")) {
         select_page(WARDROBE);
     }
     if(preview && argc>2 && !SDL_strncmp(argv[2],"settings",8)) open_options(window,SDL_atoi(argv[2]+8));
     if(preview) while(task) { SDL_Delay(10); check_inventory(window); }
-    const Uint64 interval=SDL_NS_PER_SECOND/24;
     Uint64 last=0;
     bool dirty=true;
     for (;;) {
@@ -169,16 +174,18 @@ int main(int argc,char **argv)
             SDL_WaitEventTimeout(NULL,250);
             continue;
         }
+        Uint64 interval=SDL_NS_PER_SECOND/(home_scrolling()?60:24);
         if (active && last && now-last<interval) {
             SDL_WaitEventTimeout(NULL,(int)((interval-(now-last)+999999)/1000000));
             continue;
         }
+        float frame_seconds=last?(now-last)*1e-9f:0;
         if (active) {
-            if (last) time+=SDL_min(now-last,100000000ULL)*1e-9f;
+            time+=SDL_min(frame_seconds,.1f);
             last=now;
         }
         dirty=false;
-        if (!draw(renderer,trees,time)) goto done;
+        if (!draw(renderer,trees,time,frame_seconds)) goto done;
         if (preview) {
             SDL_Surface *frame=SDL_RenderReadPixels(renderer,NULL);
             if (!frame) goto done;

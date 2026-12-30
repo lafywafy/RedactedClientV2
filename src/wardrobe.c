@@ -110,6 +110,7 @@ static SDL_Texture *texture(int index)
 static bool reset_selection=true;
 void wardrobe_profile_changed(void)
 {
+    model_clear_turn();
     clear_capes();
     reset_selection=true;
     transient=-1;
@@ -280,6 +281,7 @@ static void activate(int id,Account *session,bool busy)
     } else if(id>=CATEGORY) {
         category=id-CATEGORY;
         if(category==CAPES) select_cape(capes.active);
+        else if(category==SKINS) model_turn_to(false);
         until=0;
     } else if(id==CAPE_EQUIP) publish_cape(session,busy);
     else if(id==CAPE_PREV) capes.first=SDL_max(0,capes.first-1);
@@ -421,6 +423,7 @@ bool wardrobe_event(SDL_Window *w,const SDL_Event *e,bool active,Account *sessio
 
 void wardrobe_leave(void)
 {
+    model_clear_turn();
     focus_search(false);
     pressed=hit_count=dialog=category=0;
     stars=false; query[0]=0;
