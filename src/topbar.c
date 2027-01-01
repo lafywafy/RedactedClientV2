@@ -13,7 +13,7 @@ static void *arena;
 enum { TAB_HOME, TAB_VERSION, TAB_WARDROBE, TAB_SHOP, TAB_COUNT };
 static const int tab_page[TAB_COUNT]={HOME,HOME,WARDROBE,SHOP};
 static const char *names[]={"Home","Version","Wardrobe","Shop","Microsoft login"};
-static SDL_Texture *logo,*labels[SDL_arraysize(names)],*versions_title;
+static SDL_Texture *logo,*labels[SDL_arraysize(names)];
 
 // Store depth in viewport heights so resizing preserves the current position.
 static struct {
@@ -82,8 +82,6 @@ bool init_bar(SDL_Renderer *r, SDL_Surface *icon)
         labels[i]=caption(r,names[i],i==TAB_COUNT?28:29);
         if(!labels[i]) return false;
     }
-    versions_title=caption(r,"Versions",80);
-    if(!versions_title) return false;
     shop_title=caption(r,"Come back later",52);
     SDL_Surface *atlas=skin_default();
     if(!atlas) return false;
@@ -99,11 +97,13 @@ bool init_bar(SDL_Renderer *r, SDL_Surface *icon)
 
 static void shutdown_options(void);
 static void shutdown_creator(void);
+static void destroy_instances(void);
 static void close_account_menu(void);
 static void clear_device_prompt(void);
 void destroy_bar(void)
 {
     shutdown_creator();
+    destroy_instances();
     if(head_worker) {
         SDL_SetAtomicInt(&head_job.cancel,1);
         SDL_WaitThread(head_worker,NULL);
@@ -122,7 +122,6 @@ void destroy_bar(void)
     destroy_nametags();
     SDL_DestroyTexture(skin);
     SDL_DestroyTexture(shop_title);
-    SDL_DestroyTexture(versions_title);
     SDL_free(arena);
     SDL_DestroyTexture(logo);
     for (int i=0;i<SDL_arraysize(labels);i++) SDL_DestroyTexture(labels[i]);
@@ -145,7 +144,10 @@ static int pressed;
 static int button_at(float x,float y);
 #include "options.inc"
 #include "account_menu.inc"
+#include "scenery.inc"
+#include "instance_ui.inc"
 #include "creator.inc"
+#include "instances.inc"
 
 static int button_at(float x,float y)
 {
@@ -344,15 +346,7 @@ bool draw_ui(SDL_Renderer *r,int width,int height,int scene_height)
             int y=height+scene_height-offset;
             draw_underground(r,width,y,scene_height,prefs.accent);
             float unit=SDL_min(width/1100.f,scene_height/570.f);
-            float pad=SDL_roundf(40*unit);
-            SDL_FRect title={pad,y+SDL_roundf(28*unit),versions_title->w*.5f*unit,versions_title->h*.5f*unit};
-            SDL_FRect shadow=title;
-            shadow.y+=3*unit;
-            SDL_SetTextureColorMod(versions_title,25,12,23);
-            SDL_RenderTexture(r,versions_title,NULL,&shadow);
-            SDL_SetTextureColorMod(versions_title,255,255,255);
-            SDL_RenderTexture(r,versions_title,NULL,&title);
-            draw_instances(r,logo,width,y,unit);
+            draw_instances(r,width,y,unit);
         }
     }
     if (!SDL_RenderGeometry(r,NULL,v,6,idx,12)) return false;

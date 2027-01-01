@@ -1,5 +1,6 @@
 #include "catalog.h"
 #include "settings.h"
+#include "inventory.h"
 #include <SDL3_image/SDL_image.h>
 #include "../vendor/cJSON.h"
 #include <openssl/evp.h>
@@ -11,7 +12,6 @@
 #include <stdarg.h>
 
 #define MR "https://api.modrinth.com/v2"
-#define CF "https://api.curseforge.com/v1"
 #define META_ROOT "https://meta.prismlauncher.org/v1"
 #define copy_to(dst,src) SDL_strlcpy(dst,src,sizeof(dst))
 #define item cJSON_GetObjectItemCaseSensitive
@@ -20,7 +20,6 @@
 const char *const loader_names[]={"Fabric","Forge","NeoForge","Quilt"};
 static const char *const loader_id[]={"fabric","forge","neoforge","quilt"};
 static const char *const component[]={"net.fabricmc.fabric-loader","net.minecraftforge","net.neoforged","org.quiltmc.quilt-loader"};
-static const int cf_loader[]={4,1,6,5};
 static bool starts_with(const char *s,const char *prefix) {
     return !strncmp(s,prefix,strlen(prefix));
 }
@@ -63,24 +62,6 @@ static bool fail(Context *c,const char *fmt,...) {
     }
     return false;
 }
-static char api_key[240];
-void init_catalog_key(void) {
-    const char *key=SDL_getenv("CURSEFORGE_API_KEY");
-    char *local=NULL;
-#ifdef LOCAL_CF_FILE
-    if(!key || !*key) {
-        local=SDL_LoadFile(LOCAL_CF_FILE,NULL);
-        if(local) {
-            local[strcspn(local,"\r\n")]=0;
-            key=local;
-        }
-    }
-#endif
-    if(key && strlen(key)<sizeof api_key && !strpbrk(key," \t\r\n")) copy_to(api_key,key);
-    SDL_free(local);
-    SDL_unsetenv_unsafe("CURSEFORGE_API_KEY");
-}
-bool curse_available(void) { return *api_key!=0; }
 typedef struct {
     Context *ctx;
     SDL_IOStream *file;
@@ -120,7 +101,6 @@ static int progress(void *opaque,curl_off_t total,curl_off_t now,curl_off_t up,c
 }
 static bool trusted_download(const char *url) {
     static const char *hosts[]={"https://cdn.modrinth.com/","https://cdn-raw.modrinth.com/",
-        "https://edge.forgecdn.net/","https://mediafilez.forgecdn.net/","https://media.forgecdn.net/",
         "https://raw.githubusercontent.com/","https://github.com/","https://gitlab.com/",
         "https://release-assets.githubusercontent.com/","https://objects.githubusercontent.com/",META_ROOT "/"};
     if(!url || strpbrk(url,"\\\r\n")) return false;
@@ -129,20 +109,10 @@ static bool trusted_download(const char *url) {
 }
 static bool request(Context *c,const char *url,Transfer *t) {
     if(SDL_GetAtomicInt(&c->job->cancel)) return false;
-    bool cf=starts_with(url,CF "/");
-    struct curl_slist *headers=NULL;
-    if(cf) {
-        if(!curse_available()) return fail(c,"Set CURSEFORGE_API_KEY and restart to browse CurseForge.");
-        char header[256];
-        SDL_snprintf(header,sizeof header,"x-api-key: %s",api_key);
-        headers=curl_slist_append(NULL,header);
-        if(!headers) return false;
-    }
     CURL *h=c->curl;
     curl_easy_reset(h);
     curl_easy_setopt(h,CURLOPT_URL,url);
     curl_easy_setopt(h,CURLOPT_USERAGENT,"lafywafy/RedactedClientV2/2.0 (https://github.com/lafywafy/RedactedClientV2)");
-    curl_easy_setopt(h,CURLOPT_HTTPHEADER,headers);
     curl_easy_setopt(h,CURLOPT_NOSIGNAL,1L);
     curl_easy_setopt(h,CURLOPT_CONNECTTIMEOUT,12L);
     curl_easy_setopt(h,CURLOPT_TIMEOUT,t->file?600L:t->limit?6L:35L);
@@ -160,18 +130,16 @@ static bool request(Context *c,const char *url,Transfer *t) {
 #endif
     CURLcode code;
     long status=0;
-    // Validate each CDN redirect. Authenticated API requests never follow one.
+    // Validate each CDN redirect. API requests never follow one.
     for(int hop=0;hop<=4;hop++) {
         code=curl_easy_perform(h);
         curl_easy_getinfo(h,CURLINFO_RESPONSE_CODE,&status);
-        if(!t->file || cf || code!=CURLE_OK || status<300 || status>=400) break;
+        if(!t->file || code!=CURLE_OK || status<300 || status>=400) break;
         char *next=NULL;
         curl_easy_getinfo(h,CURLINFO_REDIRECT_URL,&next);
         if(!trusted_download(next) || curl_easy_setopt(h,CURLOPT_URL,next)!=CURLE_OK) break;
     }
-    curl_slist_free_all(headers);
     if(status==429) return fail(c,"Request limit reached. Wait a minute and retry.");
-    if(cf && (status==401 || status==403)) return fail(c,"CurseForge denied access. Check CURSEFORGE_API_KEY.");
     if(status && status!=200) return fail(c,"Download unavailable (HTTP %ld). Try another release.",status);
     if(code!=CURLE_OK) return fail(c,"Download failed. %s",curl_easy_strerror(code));
     return status==200 && t->size;
@@ -213,4 +181,5 @@ static bool download(Context *c,const char *url,const char *path,const char *has
 #include "catalog_icons.inc"
 #include "catalog_projects.inc"
 #include "catalog_packs.inc"
+#include "installed_metadata.inc"
 #include "catalog_install.inc"

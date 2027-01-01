@@ -1,7 +1,7 @@
 #ifdef USE_WEBP_DECODER
 #include <webp/decode.h>
 #endif
-// Owned by the serial catalog worker. Only Modrinth images survive a search.
+// Owned by the serial catalog worker.
 static struct { char url[512]; SDL_Surface *image; } thumbnails[64];
 static unsigned next_thumbnail;
 void free_catalog_icons(void) {
@@ -10,13 +10,10 @@ void free_catalog_icons(void) {
 }
 static SDL_Surface *project_icon(Context *c,const Project *project) {
     const char *url=project->icon_url;
-    bool forge=starts_with(url,"https://media.forgecdn.net/") || starts_with(url,"https://mediafilez.forgecdn.net/");
     bool modrinth=starts_with(url,"https://cdn.modrinth.com/") || starts_with(url,"https://cdn-raw.modrinth.com/");
-    if(!(project->curse?forge:modrinth) || strpbrk(url,"\\\r\n")) return NULL;
-    if(modrinth) {
-        for(size_t i=0;i<SDL_arraysize(thumbnails);i++)
-            if(!strcmp(url,thumbnails[i].url)) return SDL_DuplicateSurface(thumbnails[i].image);
-    }
+    if(!modrinth || strpbrk(url,"\\\r\n")) return NULL;
+    for(size_t i=0;i<SDL_arraysize(thumbnails);i++)
+        if(!strcmp(url,thumbnails[i].url)) return SDL_DuplicateSurface(thumbnails[i].image);
     Transfer t={.ctx=c,.limit=2*MB};
     SDL_Surface *source=NULL;
     if(request(c,url,&t)) {
@@ -46,7 +43,7 @@ static SDL_Surface *project_icon(Context *c,const Project *project) {
     if(!source) return NULL;
     SDL_Surface *image=SDL_ScaleSurface(source,96,96,SDL_SCALEMODE_LINEAR);
     SDL_DestroySurface(source);
-    if(image && modrinth) {
+    if(image) {
         size_t slot=next_thumbnail++%SDL_arraysize(thumbnails);
         SDL_DestroySurface(thumbnails[slot].image);
         copy_to(thumbnails[slot].url,url);

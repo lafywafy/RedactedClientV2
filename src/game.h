@@ -17,9 +17,15 @@ typedef struct {
 } Installation;
 
 int SDLCALL prepare_game(void *data);
+// Blocking DNS lookup. Replaces the address with the target host and returns the port.
+int server_target(char target[260]);
 bool valid_server_address(const char *address);
 bool start_game(Installation *game,const Account *account);
 void poll_game(SDL_Window *window);
 bool game_running(void);
 void restore_gpu(void);
-SDL_Process *run_hook(const char *command);
+// A hook is a child process owned by the launcher until release_hook.
+typedef struct HookProcess HookProcess;
+HookProcess *run_hook(const char *command);
+bool poll_hook(HookProcess *process,int *code);
+void release_hook(HookProcess *process);

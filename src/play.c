@@ -5,16 +5,17 @@
 #include <SDL3_ttf/SDL_ttf.h>
 #include "../vendor/clay.h"
 
+enum { PICKER_ROWS=6 };
 enum { OUTSIDE, PLAY_FACE, SWITCH, SIGN, JOIN_PANEL, JOIN_BUTTON, FORGET_BUTTON, PANEL, FIRST_ROW };
 static SDL_Texture *play_text,*numbers[2];
-static SDL_FRect hits[FIRST_ROW+2];
+static SDL_FRect hits[FIRST_ROW+PICKER_ROWS];
 static SDL_Window *window;
 static TTF_Font *search_font;
 static SDL_Texture *titles[2],*subtitle,*hint,*empty,*query_text;
-static char query[32];
+static char query[120];
 static bool opened,query_dirty;
 static int cursor;
-static int visible[2],matches;
+static int *visible,matches,pinned,picker_offset,row_count=2;
 static int pressed;
 static bool focused,cancellable;
 static PlayRequest requested;
@@ -33,7 +34,7 @@ static char instance_game[32],instance_name[120];
 static SDL_Texture *instance_label;
 const char *selected_version(void) { return *prefs.instance_id?instance_game:versions[prefs.version_index]; }
 
-static void select_version(int index)
+void select_version(int index)
 {
     if(index==prefs.version_index && !*prefs.instance_id) return;
     prefs.instance_id[0]=0;
@@ -52,9 +53,14 @@ static SDL_Texture *label(SDL_Renderer *r,TTF_Font *font,const char *text)
     return texture;
 }
 
-static bool init_instances(SDL_Renderer *r);
-static void destroy_instances(void);
-static void blur_instances(void);
+bool can_select_version(void) { return !*activity; }
+void select_local_instance(const char *dir,const char *game,const char *name) {
+    SDL_strlcpy(prefs.instance_id,dir,sizeof prefs.instance_id);
+    SDL_strlcpy(instance_game,game,sizeof instance_game);
+    SDL_strlcpy(instance_name,name,sizeof instance_name);
+    SDL_DestroyTexture(instance_label);
+    instance_label=NULL;
+}
 
 bool init_play(SDL_Renderer *r)
 {
@@ -77,16 +83,16 @@ bool init_play(SDL_Renderer *r)
     if(!search_font) return false;
     cancel_text=label(r,search_font,"Cancel");
     subtitle=label(r,search_font,"Redacted Client");
-    hint=label(r,search_font,"Search versions...");
-    empty=label(r,search_font,"No matching versions");
-    return play_text && numbers[0] && numbers[1] && titles[0] && titles[1] && subtitle && hint && empty && cancel_text && init_instances(r);
+    hint=label(r,search_font,"Search versions or instances...");
+    empty=label(r,search_font,"No matching instances");
+    return play_text && numbers[0] && numbers[1] && titles[0] && titles[1] && subtitle && hint && empty && cancel_text;
 }
 
 static bool editing,replace_address;
 static char address[sizeof ((Installation *)0)->server];
 static const char *join_error;
 #include "servers.inc"
-enum { SLOT=FIRST_ROW+2, ADD=SLOT+PAGE_SIZE, PREVIOUS, NEXT_PAGE };
+enum { SLOT=FIRST_ROW+PICKER_ROWS, ADD=SLOT+PAGE_SIZE, PREVIOUS, NEXT_PAGE };
 static SDL_FRect cells[PAGE_SIZE+3];
 
 static void change_page(int delta)
@@ -98,18 +104,19 @@ static void change_page(int delta)
         pressed=OUTSIDE;
     }
 }
-enum { JOIN_TITLE, JOIN_FIELD, JOIN_HINT, JOIN_LABEL, FORGET_LABEL, SIGN_HINT, JOIN_TEXT_COUNT };
-static struct { char text[320]; SDL_Texture *texture; } join_text[JOIN_TEXT_COUNT];
+enum { JOIN_TITLE, JOIN_FIELD, JOIN_HINT, JOIN_LABEL, FORGET_LABEL, SIGN_HINT, PICKER_NAME, PICKER_INFO=PICKER_NAME+PICKER_ROWS, JOIN_TEXT_COUNT=PICKER_INFO+PICKER_ROWS };
+static struct { char text[320]; SDL_Texture *texture; } cached_text[JOIN_TEXT_COUNT];
 
 void destroy_play(void)
 {
     SDL_DestroyTexture(instance_label);
     instance_label=NULL;
-    destroy_instances();
+    SDL_free(visible);
+    visible=NULL;
     stop_icons();
     free_servers();
     if(opened || editing) SDL_StopTextInput(window);
-    for(int i=0;i<JOIN_TEXT_COUNT;i++) SDL_DestroyTexture(join_text[i].texture);
+    for(int i=0;i<JOIN_TEXT_COUNT;i++) SDL_DestroyTexture(cached_text[i].texture);
     SDL_DestroyTexture(activity_text);
     SDL_DestroyTexture(cancel_text);
     if(search_font) TTF_CloseFont(search_font);
@@ -134,6 +141,12 @@ void layout_play(float scene_height)
     }
 }
 
+// Only the matching local instances scroll below the built-in releases.
+static int picker_index(int row)
+{
+    return row<pinned?row:row+picker_offset;
+}
+
 static int hit(float x,float y)
 {
     SDL_FPoint point={x,y};
@@ -143,8 +156,8 @@ static int hit(float x,float y)
         return OUTSIDE;
     }
     if(opened && SDL_PointInRectFloat(&point,&hits[PANEL])) {
-        for(int i=0;i<matches;i++)
-            if(SDL_PointInRectFloat(&point,&hits[FIRST_ROW+i])) return FIRST_ROW+visible[i];
+        for(int i=0;i<row_count && picker_index(i)<matches;i++)
+            if(SDL_PointInRectFloat(&point,&hits[FIRST_ROW+i])) return FIRST_ROW+i;
         return PANEL;
     }
     if(SDL_PointInRectFloat(&point,&hits[SWITCH])) return SWITCH;
@@ -158,16 +171,57 @@ static int hit(float x,float y)
     return OUTSIDE;
 }
 
+static void reveal_cursor(void)
+{
+    if(cursor>=pinned && row_count>pinned)
+        picker_offset=SDL_clamp(picker_offset,cursor-row_count+1,cursor-pinned);
+    picker_offset=SDL_clamp(picker_offset,0,SDL_max(0,matches-row_count));
+}
+
+static bool selected_row(int id)
+{
+    if(id<2) return !*prefs.instance_id && id==prefs.version_index;
+    const LocalInstance *entry=local_instance(id-2);
+    return entry && !SDL_strcmp(entry->dir,prefs.instance_id);
+}
+
 static void filter_versions(void)
 {
-    matches=0;
+    cursor=picker_offset=pinned=matches=0;
+    pressed=OUTSIDE;
+    query_dirty=true;
+    int count=local_instance_count();
+    int *rows=SDL_realloc(visible,(count+2)*sizeof *rows);
+    if(!rows) return;
+    visible=rows;
     for(int i=0;i<2;i++) {
         char title[64];
         SDL_snprintf(title,sizeof title,"Minecraft %s Redacted Client",versions[i]);
         if(!query[0] || SDL_strcasestr(title,query)) visible[matches++]=i;
     }
-    cursor=query[0]?0:prefs.version_index;
-    query_dirty=true;
+    pinned=matches;
+    for(int pack=0;pack<=1;pack++) for(int i=0;i<count;i++) {
+        const LocalInstance *entry=local_instance(i);
+        if(entry->pack!=pack) continue;
+        if(!*query || SDL_strcasestr(entry->name,query) || SDL_strcasestr(entry->description,query))
+            visible[matches++]=i+2;
+    }
+    if(!*query) for(int i=0;i<matches;i++)
+        if(selected_row(visible[i])) { cursor=i; break; }
+    reveal_cursor();
+}
+
+static void choose_match(int index)
+{
+    if(index<0 || index>=matches || !can_select_version()) return;
+    int id=visible[index];
+    if(id<2) select_version(id);
+    else {
+        const LocalInstance *entry=local_instance(id-2);
+        if(!entry) return;
+        select_local_instance(entry->dir,entry->game,entry->name);
+        save_settings(&prefs);
+    }
 }
 
 static void menu(bool show)
@@ -302,6 +356,14 @@ bool play_event(const SDL_Event *e)
         edit_join(true);
         return true;
     }
+    if(opened && e->type==SDL_EVENT_MOUSE_WHEEL && e->wheel.y) {
+        float delta=e->wheel.direction==SDL_MOUSEWHEEL_FLIPPED?-e->wheel.y:e->wheel.y;
+        picker_offset=SDL_clamp(picker_offset+(delta<0?1:-1),0,SDL_max(0,matches-row_count));
+        if(cursor>=pinned && matches>row_count)
+            cursor=SDL_clamp(cursor,picker_offset+pinned,picker_offset+row_count-1);
+        pressed=OUTSIDE;
+        return true;
+    }
     if(e->type==SDL_EVENT_MOUSE_WHEEL && servers.count>PAGE_SIZE && !opened && !*activity) {
         SDL_FRect board=sign_bounds();
         SDL_FPoint point={e->wheel.mouse_x,e->wheel.mouse_y};
@@ -323,9 +385,7 @@ bool play_event(const SDL_Event *e)
     }
     if(opened && e->type==SDL_EVENT_TEXT_INPUT) {
         size_t n=SDL_strlen(query);
-        for(const unsigned char *p=(const unsigned char *)e->text.text;*p && n<sizeof query-1;p++)
-            if(*p>=32 && *p<=126) query[n++]=*p;
-        query[n]=0;
+        SDL_utf8strlcpy(query+n,e->text.text,sizeof query-n);
         filter_versions();
         return true;
     }
@@ -334,12 +394,15 @@ bool play_event(const SDL_Event *e)
         if(opened) {
             if(key==SDLK_ESCAPE || key==SDLK_TAB) menu(false);
             else if(key==SDLK_BACKSPACE && query[0]) {
-                query[SDL_strlen(query)-1]=0;
+                size_t n=SDL_strlen(query);
+                do { n--; } while(n && (query[n]&0xc0)==0x80);
+                query[n]=0;
                 filter_versions();
-            } else if((key==SDLK_DOWN || key==SDLK_UP) && matches)
+            } else if((key==SDLK_DOWN || key==SDLK_UP) && matches) {
                 cursor=(cursor+(key==SDLK_DOWN?1:matches-1))%matches;
-            else if(key==SDLK_RETURN && matches && !e->key.repeat) {
-                select_version(visible[cursor]);
+                reveal_cursor();
+            } else if(key==SDLK_RETURN && matches && !e->key.repeat) {
+                choose_match(cursor);
                 menu(false);
             }
             return true;
@@ -391,7 +454,7 @@ bool play_event(const SDL_Event *e)
                 return true;
             } else if(target==SWITCH) menu(!opened);
             else if(target>=FIRST_ROW) {
-                select_version(target-FIRST_ROW);
+                choose_match(picker_index(target-FIRST_ROW));
                 menu(false);
             } else if(target==PLAY_FACE) {
                 if(opened) menu(false);
@@ -466,12 +529,20 @@ static void text_left(SDL_Renderer *r,SDL_Texture *t,float x,float y,float s,boo
     centered(r,t,x+t->w*s*.5f,y,s);
 }
 
+static SDL_Texture *cached_label(SDL_Renderer *r,int id,const char *text);
+
 static void draw_menu(SDL_Renderer *r,SDL_Texture *logo,float x,float end,float y,float h,float density)
 {
     float s=SDL_max(.82f,h/64);
+    // Reserve room for the header, pinned releases and at least one local row.
+    int minimum=pinned==2 && matches>2?3:2;
+    if(minimum==3) s=SDL_min(s,y/(145+62*minimum));
     float w=SDL_roundf(356*s);
-    float left=SDL_roundf((x+end-w)/2),top=SDL_roundf(y-207*s);
-    float height=197*s;
+    int capacity=SDL_clamp((int)((y/s-145)/62),minimum,PICKER_ROWS);
+    row_count=SDL_clamp(matches,2,capacity);
+    reveal_cursor();
+    float height=(73+62*row_count)*s;
+    float left=SDL_roundf((x+end-w)/2),top=SDL_roundf(y-height-10*s);
     hits[PANEL]=(SDL_FRect){left/density,top/density,w/density,height/density};
     block(r,left-3*s,top+3*s,w+6*s,height+4*s,0x080409,175);
     block(r,left-2*s,top-2*s,w+4*s,height+4*s,0x080609,255);
@@ -499,18 +570,34 @@ static void draw_menu(SDL_Renderer *r,SDL_Texture *logo,float x,float end,float 
     if(!matches) centered(r,empty,left+w/2,top+127*s,.5f*s);
     float mx,my;
     SDL_GetMouseState(&mx,&my);
-    for(int i=0;i<matches;i++) {
-        int id=visible[i];
+    if(matches>row_count) {
+        int rows=row_count-pinned,total=matches-pinned;
+        float track=62*s*rows;
+        block(r,left+w-6*s,top+(69+62*pinned)*s+track*picker_offset/total,3*s,track*rows/total,0x948794,255);
+    }
+    for(int i=0;i<row_count && picker_index(i)<matches;i++) {
+        int index=picker_index(i),id=visible[index];
         float row=top+(69+62*i)*s;
         hits[FIRST_ROW+i]=(SDL_FRect){(left+9*s)/density,row/density,(w-18*s)/density,57*s/density};
         SDL_FPoint point={mx,my};
         bool hot=SDL_GetMouseFocus()==window && SDL_PointInRectFloat(&point,&hits[FIRST_ROW+i]);
-        if(hot || cursor==i)
+        if(hot || cursor==index)
             block(r,left+9*s,row,w-18*s,57*s,hot?0x463039:0x32232d,255);
-        if(!*prefs.instance_id && id==prefs.version_index) {
+        if(selected_row(id)) {
             block(r,left+9*s,row,3*s,57*s,0xff4049,255);
             for(int j=0;j<9;j++)
                 block(r,left+w-(40-j*2)*s,row+(30-SDL_abs(j-2)*2)*s,3*s,3*s,0xff6268,255);
+        }
+        if(id>=2) {
+            const LocalInstance *entry=local_instance(id-2);
+            if(!entry) continue;
+            SDL_Texture *name=cached_label(r,PICKER_NAME+i,entry->name);
+            SDL_Texture *info=cached_label(r,PICKER_INFO+i,entry->description);
+            float limit=w-78*s;
+            block(r,left+22*s,row+14*s,3*s,29*s,entry->pack?0xc2a8ff:0x86d9dc,255);
+            if(name) text_left(r,name,left+36*s,row+18*s,SDL_min(.56f*s,limit/name->w),false);
+            if(info) text_left(r,info,left+36*s,row+39*s,SDL_min(.46f*s,limit/info->w),true);
+            continue;
         }
         SDL_FRect icon={left+22*s,row+13*s,31*s,31*s};
         SDL_RenderTexture(r,logo,NULL,&icon);
@@ -518,14 +605,14 @@ static void draw_menu(SDL_Renderer *r,SDL_Texture *logo,float x,float end,float 
         text_left(r,subtitle,left+66*s,row+39*s,.46f*s,true);
     }
 }
-static SDL_Texture *join_label(SDL_Renderer *r,int id,const char *text)
+static SDL_Texture *cached_label(SDL_Renderer *r,int id,const char *text)
 {
-    if(SDL_strcmp(join_text[id].text,text)) {
-        SDL_DestroyTexture(join_text[id].texture);
-        join_text[id].texture=label(r,search_font,text);
-        SDL_strlcpy(join_text[id].text,text,sizeof join_text[id].text);
+    if(SDL_strcmp(cached_text[id].text,text)) {
+        SDL_DestroyTexture(cached_text[id].texture);
+        cached_text[id].texture=label(r,search_font,text);
+        SDL_strlcpy(cached_text[id].text,text,sizeof cached_text[id].text);
     }
-    return join_text[id].texture;
+    return cached_text[id].texture;
 }
 
 static void layout_board(void)
@@ -596,7 +683,7 @@ static void draw_join(SDL_Renderer *r,float density,float s,int hover)
             SDL_snprintf(title,sizeof title,"%s    |    Right-click to edit",servers.rows[servers.page*PAGE_SIZE+hover-SLOT].host);
         else return;
         y=b.y*density-147*s;
-        SDL_Texture *tip=join_label(r,SIGN_HINT,title);
+        SDL_Texture *tip=cached_label(r,SIGN_HINT,title);
         if(!tip) return;
         float size=SDL_min(.5f*s,(width-24*s)/tip->w);
         float w=tip->w*size+20*s;
@@ -609,10 +696,10 @@ static void draw_join(SDL_Renderer *r,float density,float s,int hover)
     block(r,x,y,width,142*s,0x21161f,255);
     block(r,x,y,width,2*s,0xff4847,255);
     SDL_snprintf(title,sizeof title,"%s server    /    All versions",editing_row<0?"Add":"Edit");
-    SDL_Texture *heading=join_label(r,JOIN_TITLE,title);
+    SDL_Texture *heading=cached_label(r,JOIN_TITLE,title);
     if(heading) text_left(r,heading,x+14*s,y+21*s,.57f*s,false);
     block(r,x+14*s,y+39*s,width-28*s,34*s,0x0d0b10,255);
-    SDL_Texture *field=join_label(r,JOIN_FIELD,*address?address:"play.example.com:25565");
+    SDL_Texture *field=cached_label(r,JOIN_FIELD,*address?address:"play.example.com:25565");
     if(field) {
         float size=.51f*s,limit=(width-50*s)/size;
         float start=SDL_max(0.f,field->w-limit),len=(field->w-start)*size;
@@ -625,7 +712,7 @@ static void draw_join(SDL_Renderer *r,float density,float s,int hover)
         if(!replace_address && (SDL_GetTicks()/550)%2==0)
             block(r,left+(*address?len:0),y+47*s,SDL_max(1.f,s),18*s,0xff8480,255);
     }
-    SDL_Texture *hint_text=join_label(r,JOIN_HINT,join_error?join_error:"Enter to save    /    Esc to cancel");
+    SDL_Texture *hint_text=cached_label(r,JOIN_HINT,join_error?join_error:"Enter to save    /    Esc to cancel");
     if(hint_text) text_left(r,hint_text,x+14*s,y+88*s,SDL_min(.45f*s,(width-28*s)/hint_text->w),!join_error);
     for(int i=JOIN_BUTTON;i<=FORGET_BUTTON;i++) {
         bool join=i==JOIN_BUTTON;
@@ -633,12 +720,11 @@ static void draw_join(SDL_Renderer *r,float density,float s,int hover)
         hits[i]=(SDL_FRect){left/density,(y+103*s)/density,100*s/density,29*s/density};
         if(!join && editing_row<0) { hits[i]=(SDL_FRect){0}; continue; }
         block(r,left,y+103*s,100*s,29*s,join?(hover==i?0xbe303d:0x912231):(hover==i?0x57414d:0x372b34),255);
-        SDL_Texture *t=join_label(r,join?JOIN_LABEL:FORGET_LABEL,join?"Save":"Remove");
+        SDL_Texture *t=cached_label(r,join?JOIN_LABEL:FORGET_LABEL,join?"Save":"Remove");
         if(t) centered(r,t,left+50*s,y+117*s,.5f*s);
     }
 }
 
-#include "instances.inc"
 
 void draw_play(SDL_Renderer *r,float scale,SDL_Texture *logo,int offset)
 {

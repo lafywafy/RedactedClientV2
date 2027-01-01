@@ -1,15 +1,20 @@
 #include "catalog.h"
 
-enum CreatorPage { CHOOSE_SOURCE, SETUP_INSTANCE, BROWSE_MODS, BROWSE_PACKS, PACK_RELEASES };
+enum CreatorPage { CHOOSE_SOURCE, SETUP_INSTANCE, BROWSE_MODS, BROWSE_PACKS, PACK_RELEASES, MANAGE_MODS };
 enum {
     GO_BACK=1,DISMISS,FROM_SCRATCH,FROM_PACK,EDIT_NAME,EDIT_QUERY,DO_SEARCH,
-    SOURCE_MR,SOURCE_CF,REVIEW_MODS,CREATE_NOW,SCROLL_UP,SCROLL_DOWN,RETRY_JOB,
+    SOURCE_MR,REVIEW_MODS,CREATE_NOW,SCROLL_UP,SCROLL_DOWN,RETRY_JOB,
     PREV_BATCH,NEXT_BATCH,LOADERS=30,RESULT_ROW=50
 };
 enum { VISIBLE_ROWS=5 };
 static struct {
     bool open,review,valid,adding,select_all,more;
     enum CreatorPage page;
+    char dir[40];
+    bool managed_pack;
+    char mod_filter[120];
+    int visible_files[VISIBLE_ROWS];
+    int file_count,confirm;
     InstancePlan plan;
     int first,count,editing,dependencies,last_job;
     Project list[MAX_RESULTS];
@@ -37,6 +42,7 @@ static void discard_thumbnails(void) {
     }
 }
 
+static void clear_installed(void);
 static void shutdown_creator(void) {
     if(catalog_thread) {
         SDL_SetAtomicInt(&catalog_job.cancel,1);
@@ -45,6 +51,7 @@ static void shutdown_creator(void) {
     }
     release_icons();
     discard_thumbnails();
+    clear_installed();
     free_catalog_icons();
 }
 static void edit_creator(int id) {
@@ -54,6 +61,7 @@ static void edit_creator(int id) {
     else SDL_StopTextInput(host);
 }
 void new_instance(void) {
+    if(catalog_thread) return;
     SDL_zero(creator);
     creator.open=true;
     host=SDL_GetRenderWindow(canvas);
@@ -63,6 +71,7 @@ void new_instance(void) {
 static void close_creator(void) {
     if(catalog_thread) SDL_SetAtomicInt(&catalog_job.cancel,1);
     edit_creator(0);
+    clear_installed();
     creator.open=false;
     creator.search_at=0;
     release_icons();
@@ -90,6 +99,7 @@ static void start_catalog(int action_id) {
     creator.last_job=action_id;
     SDL_zero(catalog_job);
     catalog_job.plan=creator.plan;
+    SDL_strlcpy(catalog_job.target,creator.dir,sizeof catalog_job.target);
     catalog_job.action=action_id;
     if((action_id==FIND_PROJECTS && !creator.append) || action_id==LIST_GAMES || action_id==LIST_RELEASES) {
         release_icons();
@@ -113,8 +123,37 @@ static void queue_search(int delay) {
     creator.search_at=SDL_GetTicks()+delay+1;
     nhits=0;
 }
+static const Uint32 card_fill=0x211f2b,card_edge=0x514c5d,card_ink=0xedeaf7,card_dim=0xafaaba;
+static void creator_button(int id,SettingsIcon icon,const char *text,float x,float cy,float width,enum ButtonStyle style) {
+    SDL_FRect b=aligned((SDL_FRect){x,cy-17,width,34});
+    bool hot=hitbox(id,b.x,b.y,b.w,b.h);
+    bool pressed=hot && id==down;
+    Uint32 fg=id?ink:muted;
+    if(style==PRIMARY && id) {
+        Uint32 fill=pressed?mix_rgb(accent,0x15141d,.12f):hot?mix_rgb(accent,0xffffff,.22f):accent;
+        box(b.x,b.y,b.w,b.h,fill);
+        fg=0x120e18;
+    } else if(style==OUTLINE) {
+        instance_panel(b,hot?0x898395:card_edge,pressed?0x15141d:hot?0x34313e:card_fill,false);
+    } else if(hot) box(b.x,b.y,b.w,b.h,0x34313e);
+    else if(id) fg=body;
+    float label_w=instance_width(text,15);
+    float gap=icon==IC_NONE?0:label_w?22:16;
+    float start=snap(b.x+(b.w-label_w-gap)/2);
+    if(gap) mark(icon,start,snap(cy),16,fg);
+    instance_text(text,start+gap,cy,15,fg,b.w-gap,TEXT_LEFT);
+}
+static void project_label(const char *text,float x,float y,int size,Uint32 color,float width) {
+    instance_text(text,x,y,size,color,width,TEXT_LEFT);
+}
+static void creator_right(const char *text,float right,float y,int size,Uint32 color) {
+    float width=instance_width(text,size);
+    project_label(text,right-width,y,size,color,width);
+}
+#include "manage.inc"
 static void back_creator(void);
 static bool poll_creator(void) {
+    if(poll_installed()) return true;
     if(!catalog_thread && creator.search_at && SDL_GetTicks()>=creator.search_at) {
         creator.search_at=0;
         start_catalog(FIND_PROJECTS);
@@ -135,7 +174,7 @@ static bool poll_creator(void) {
             }
             creator.more=catalog_job.more && creator.count<MAX_RESULTS;
             if(creator.append && creator.count>base) creator.first=SDL_max(0,base-2);
-            if(catalog_job.blocked) SDL_strlcpy(creator.message,"Some files are unavailable for third-party download.",sizeof creator.message);
+            if(catalog_job.unavailable) SDL_strlcpy(creator.message,"Some files are unavailable or missing hashes.",sizeof creator.message);
         } else if(!stale) {
             if(creator.append) creator.plan.offset-=10;
             SDL_strlcpy(creator.message,catalog_job.error,sizeof creator.message);
@@ -145,6 +184,19 @@ static bool poll_creator(void) {
         creator.append=false;
         if(stale && creator.open && creator.page==SETUP_INSTANCE) start_catalog(LIST_GAMES);
         nhits=0;
+        return true;
+    }
+    if(!result && catalog_job.action==DELETE_PROFILE) {
+        if(!strcmp(prefs.instance_id,catalog_job.target)) {
+            prefs.instance_id[0]=0;
+            save_settings(&prefs);
+        }
+        refresh_instances(creator.managed_pack);
+        close_creator();
+        return true;
+    }
+    if(!result && catalog_job.action==ADD_MODS && creator.open) {
+        show_installed();
         return true;
     }
     if(!result && catalog_job.action==INSTALL_INSTANCE) {
@@ -170,7 +222,7 @@ static bool poll_creator(void) {
         creator.more=catalog_job.more;
         creator.count=catalog_job.count;
         SDL_memcpy(creator.list,catalog_job.results,catalog_job.count*sizeof(Project));
-        if(catalog_job.blocked) SDL_strlcpy(creator.message,"Some files are unavailable for third-party download.",sizeof creator.message);
+        if(catalog_job.unavailable) SDL_strlcpy(creator.message,"Some files are unavailable or missing hashes.",sizeof creator.message);
         if(catalog_job.action==LIST_GAMES && !*creator.plan.name) edit_creator(EDIT_NAME);
     }
     creator.adding=false;
@@ -180,7 +232,7 @@ static bool poll_creator(void) {
 static int chosen_mod(Project *p) {
     for(int i=0;i<creator.plan.count;i++) {
         Project *mod=&creator.plan.mods[i];
-        if(p->curse==mod->curse && !SDL_strcmp(p->id,mod->id)) return i;
+        if(!SDL_strcmp(p->id,mod->id)) return i;
     }
     return -1;
 }
@@ -247,6 +299,13 @@ static void back_creator(void) {
         SDL_SetAtomicInt(&catalog_job.cancel,1);
         return;
     }
+    if(*creator.dir) {
+        if(creator.page==MANAGE_MODS) {
+            if(creator.confirm) creator.confirm=0;
+            else close_creator();
+        } else show_installed();
+        return;
+    }
     if(creator.page==BROWSE_MODS) {
         creator_page(SETUP_INSTANCE);
         if(!catalog_thread) start_catalog(LIST_GAMES);
@@ -261,11 +320,16 @@ static void back_creator(void) {
 }
 static void activate_creator(int id) {
     InstancePlan *p=&creator.plan;
+    if(catalog_thread && catalog_job.action==DELETE_PROFILE) return;
     if(id==DISMISS) { close_creator(); return; }
     if(id==GO_BACK) { back_creator(); return; }
     if(catalog_thread && !searching()) return;
+    if(creator.page==MANAGE_MODS) {
+        manage_action(id);
+        return;
+    }
     if(id==EDIT_NAME || id==EDIT_QUERY) { edit_creator(id); return; }
-    if((searching() || creator.search_at) && id!=SOURCE_MR && id!=SOURCE_CF && id!=DO_SEARCH) return;
+    if((searching() || creator.search_at) && id!=SOURCE_MR && id!=DO_SEARCH) return;
     edit_creator(0);
     if(id>=RESULT_ROW && id<RESULT_ROW+MAX_RESULTS) {
         int i=id-RESULT_ROW;
@@ -284,12 +348,11 @@ static void activate_creator(int id) {
         edit_creator(EDIT_QUERY);
         queue_search(0);
         break;
-    case SOURCE_MR: case SOURCE_CF:
+    case SOURCE_MR:
         if(searching()) SDL_SetAtomicInt(&catalog_job.cancel,1);
-        p->curse=id==SOURCE_CF;
         creator_page(creator.page);
-        if(p->curse && !curse_available()) SDL_strlcpy(creator.message,"Set CURSEFORGE_API_KEY and restart to browse CurseForge.",sizeof creator.message);
-        else { edit_creator(EDIT_QUERY); queue_search(0); }
+        edit_creator(EDIT_QUERY);
+        queue_search(0);
         break;
     case DO_SEARCH:
         queue_search(0);
@@ -299,7 +362,7 @@ static void activate_creator(int id) {
         creator.review=!creator.review;
         if(!creator.review && !creator.count) queue_search(0);
         break;
-    case CREATE_NOW: start_catalog(INSTALL_INSTANCE); break;
+    case CREATE_NOW: start_catalog(*creator.dir?ADD_MODS:INSTALL_INSTANCE); break;
     case RETRY_JOB: start_catalog(creator.last_job); break;
     case PREV_BATCH: case NEXT_BATCH: {
         bool releases=creator.page==PACK_RELEASES;
@@ -314,6 +377,7 @@ static void activate_creator(int id) {
     }
 }
 static char *creator_input(void) {
+    if(creator.page==MANAGE_MODS) return creator.mod_filter;
     if(creator.editing==EDIT_NAME) return creator.plan.name;
     return creator.page==SETUP_INSTANCE?creator.game_filter:creator.plan.query;
 }
@@ -340,7 +404,8 @@ static void type_creator(const char *text) {
 static bool creator_event(SDL_Window *w,const SDL_Event *e) {
     if(e->type==SDL_EVENT_WINDOW_FOCUS_LOST) { down=0; edit_creator(0); }
     if(e->type==SDL_EVENT_MOUSE_WHEEL) {
-        if(!catalog_thread) {
+        if(!catalog_thread && !creator.confirm) {
+            down=0;
             float delta=e->wheel.direction==SDL_MOUSEWHEEL_FLIPPED?-e->wheel.y:e->wheel.y;
             if(delta<0 && browsing() && !creator.review && creator.more && creator.first+3>=creator.count)
                 activate_creator(NEXT_BATCH);
@@ -364,12 +429,21 @@ static bool creator_event(SDL_Window *w,const SDL_Event *e) {
     }
     if(e->type!=SDL_EVENT_KEY_DOWN) return false;
     SDL_Keycode key=e->key.key;
-    if(key==SDLK_ESCAPE) close_creator();
+    if(creator.page==MANAGE_MODS && !creator.confirm && !catalog_thread &&
+       (e->key.mod&(SDL_KMOD_CTRL|SDL_KMOD_GUI)) && key==SDLK_F) {
+        edit_creator(EDIT_QUERY);
+        creator.select_all=true;
+    } else if(key==SDLK_ESCAPE && creator.page==MANAGE_MODS && creator.editing && *creator.mod_filter) {
+        creator.mod_filter[0]=0;
+        creator.select_all=false;
+        creator.first=0;
+    } else if(key==SDLK_ESCAPE) activate_creator(DISMISS);
     else if(creator.editing) {
         char *s=creator_input();
         bool ctrl=(e->key.mod&(SDL_KMOD_CTRL|SDL_KMOD_GUI))!=0;
         if(key==SDLK_RETURN || key==SDLK_KP_ENTER) {
-            if(creator.page==SETUP_INSTANCE) edit_creator(EDIT_QUERY);
+            if(creator.page==MANAGE_MODS) edit_creator(0);
+            else if(creator.page==SETUP_INSTANCE) edit_creator(EDIT_QUERY);
             else activate_creator(DO_SEARCH);
         } else if(key==SDLK_BACKSPACE) {
             size_t n=creator.select_all?0:SDL_strlen(s);

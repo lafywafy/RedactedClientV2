@@ -58,12 +58,12 @@ static void draw_device_prompt(int width,int bar,int height,float density,float 
     pixel_scale=scale;
     SDL_SetRenderScale(canvas,scale,scale);
     float x=SDL_roundf(width/scale/2-210),y=SDL_roundf((bar+height/2.f)/scale-126);
-    box(x,y,420,252,11,0x444449);
-    box(x+1,y+1,418,250,10,0x19191d);
+    box(x,y,420,252,0x444449);
+    box(x+1,y+1,418,250,0x19191d);
     label("Microsoft device sign-in",x,y+30,20,ink,420,true);
     label("On your phone or computer, visit",x,y+61,14,body,420,true);
     label(session.verification_uri,x,y+85,16,ink,420,true);
-    box(x+46,y+105,328,52,7,rail);
+    box(x+46,y+105,328,52,rail);
     if(!device_label) device_label=caption(canvas,session.user_code,50);
     if(device_label) {
         float s=SDL_min(.5f,192.f/device_label->w);
@@ -74,13 +74,13 @@ static void draw_device_prompt(int width,int bar,int height,float density,float 
     float u=scale/density;
     device_buttons[2]=(SDL_FRect){(x+264)*u,(y+114)*u,101*u,34*u};
     bool copied=SDL_GetTicks()<copied_until;
-    box(x+264,y+114,101,34,6,device_hit(mx,my)==3?0x43434a:raised);
+    box(x+264,y+114,101,34,device_hit(mx,my)==3?0x43434a:raised);
     label(copied?"Copied!":"Copy code",x+264,y+131,14,ink,101,true);
     for(int i=0;i<2;i++) {
         float bx=x+46+i*130,bw=i?198:120;
         device_buttons[i]=(SDL_FRect){bx*u,(y+199)*u,bw*u,35*u};
         bool hot=device_hit(mx,my)==i+1;
-        box(bx,y+199,bw,35,6,i?(hot?0xffffff:ink):(hot?raised:panel));
+        box(bx,y+199,bw,35,i?(hot?0xffffff:ink):(hot?raised:panel));
         label(i?"Open Microsoft":"Cancel",bx,y+216,14,i?rail:ink,bw,true);
     }
     SDL_SetRenderScale(canvas,1,1);
@@ -214,9 +214,9 @@ static void draw_account_menu(int width,float bar,int scene_height,float density
     int hot=account_menu.cursor>=0?account_menu.cursor:account_row(mx,my);
     float h=fixed+visible*MENU_ROW;
     Uint32 highlight=tint(0xff636a,prefs.accent);
-    box(x-1,y+3,MENU_W+2,h+1,11,0x0d0d10);
-    box(x,y,MENU_W,h,10,0x404045);
-    box(x+1,y+1,MENU_W-2,h-2,9,0x19191d);
+    box(x-1,y+3,MENU_W+2,h+1,0x0d0d10);
+    box(x,y,MENU_W,h,0x404045);
+    box(x+1,y+1,MENU_W-2,h-2,0x19191d);
     label("Accounts",x+18,y+21,14,sub,MENU_W-36,false);
     y+=MENU_TOP;
     for(int j=0;j<visible;j++) {
@@ -224,7 +224,7 @@ static void draw_account_menu(int width,float bar,int scene_height,float density
         float cy=y+MENU_ROW*(j+.5f);
         bool active=i<0;
         if(hot==row || active)
-            box(x+7,cy-21,MENU_W-14,42,6,hot==row?raised:tint(0x392225,prefs.accent));
+            box(x+7,cy-21,MENU_W-14,42,hot==row?raised:tint(0x392225,prefs.accent));
         if(!active && !account_menu.heads[i].loaded) {
             SDL_Surface *image=skin_decode(parked[i].skin_png,parked[i].skin_size);
             account_menu.heads[i].texture=profile_texture(canvas,image?image:load_head(parked[i].id));
@@ -236,15 +236,15 @@ static void draw_account_menu(int width,float bar,int scene_height,float density
     }
     if(count>visible) {
         float step=visible*MENU_ROW/(float)count;
-        box(x+MENU_W-5,y+step*account_menu.first,3,step*visible,1,muted);
+        box(x+MENU_W-5,y+step*account_menu.first,3,step*visible,muted);
     }
     y+=visible*MENU_ROW;
-    box(x+15,y+6,MENU_W-30,1,0,border);
+    box(x+15,y+6,MENU_W-30,1,border);
     y+=MENU_GAP;
     for(int j=0;j<=account;j++) {
         float cy=y+MENU_ACTION*(j+.5f);
         bool full=!j && account_limit();
-        if(hot==count+j && !full) box(x+7,cy-19,MENU_W-14,38,6,raised);
+        if(hot==count+j && !full) box(x+7,cy-19,MENU_W-14,38,raised);
         mark(j?IC_SIGN_OUT:IC_PLUS,x+20,cy,20,full?muted:j?body:highlight);
         label(j?"Sign out":full?"10 account limit reached":"Add account",x+54,cy,14,
               full?muted:j?body:ink,MENU_W-70,false);

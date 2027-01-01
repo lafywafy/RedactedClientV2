@@ -439,10 +439,27 @@ end:
     return error;
 }
 
+// Legacy --server bypasses the multiplayer menu's SRV lookup. Keep the
+// saved address intact and resolve only the worker's launch copy.
+static bool prepare_server(Installation *g) {
+    if(!*g->server) return true;
+    bool legacy=*g->instance_id?g->java_major==8:!strcmp(g->version,"1.8");
+    if(!legacy || strchr(g->server,':')) return true;
+    char target[sizeof g->server];
+    SDL_strlcpy(target,g->server,sizeof target);
+    int port=server_target(target);
+    size_t len=strlen(target);
+    if(len && target[len-1]=='.') target[len-1]=0;
+    if(port<=0 || port>65535 || !valid_server_address(target) || strchr(target,':')) return false;
+    return fmt(g->server,"%s:%d",target,port);
+}
+
 int SDLCALL prepare_game(void *data) {
     Installation *g=data;
     Setup setup={.game=g,.curl=SDL_GetAtomicInt(&g->cancel)?NULL:connection(g)};
     g->error=install(&setup);
+    if(!g->error && !SDL_GetAtomicInt(&g->cancel) && !prepare_server(g))
+        g->error="Invalid server address in the Minecraft DNS record.";
     if(setup.curl) curl_easy_cleanup(setup.curl);
     SDL_SetAtomicInt(&g->done,1);
     return g->error?1:0;

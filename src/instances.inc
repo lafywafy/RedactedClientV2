@@ -2,34 +2,16 @@
 // Card IDs retain their Play picker index even when search hides earlier cards.
 enum { INST_REDACTED, INST_CUSTOM, INST_MODPACK, INST_SEARCH, INST_NEW, INST_CARD };
 static struct {
-    TTF_Font *font;
-    SDL_Texture *labels[INST_CARD],*result,*empty;
+    SDL_Window *window;
     SDL_FRect bounds[INST_CARD+SDL_arraysize(versions)];
     int tab,down;
-    bool typing,dirty;
+    bool typing;
     char filter[120];
-} instances;
+} instances={.down=-1};
 
-static bool init_instances(SDL_Renderer *r)
+void blur_instances(void)
 {
-    const char *names[]={"Redacted","Custom","Modpack","Search for instance","New instance"};
-    char *file=NULL;
-    if(SDL_asprintf(&file,"%sassets/Inter-Regular.ttf",SDL_GetBasePath())<0) return false;
-    instances.font=TTF_OpenFont(file,36);
-    SDL_free(file);
-    if(!instances.font) return false;
-    instances.down=-1;
-    for(int i=0;i<INST_CARD;i++) {
-        instances.labels[i]=label(r,instances.font,names[i]);
-        if(!instances.labels[i]) return false;
-    }
-    instances.empty=label(r,instances.font,"No matching instances");
-    return instances.empty!=NULL;
-}
-
-static void blur_instances(void)
-{
-    if(instances.typing) SDL_StopTextInput(window);
+    if(instances.typing) SDL_StopTextInput(instances.window);
     instances.typing=false;
     instances.down=-1;
 }
@@ -40,23 +22,21 @@ static void destroy_instances(void)
 {
     clear_library();
     blur_instances();
-    for(int i=0;i<INST_CARD;i++) SDL_DestroyTexture(instances.labels[i]);
-    SDL_DestroyTexture(instances.result);
-    SDL_DestroyTexture(instances.empty);
-    if(instances.font) TTF_CloseFont(instances.font);
+    clear_scenery();
     SDL_zero(instances);
+    instances.down=-1;
 }
 
 static int instance_hit(float x,float y)
 {
-    float d=SDL_GetWindowPixelDensity(window);
+    float d=SDL_GetWindowPixelDensity(instances.window);
     SDL_FPoint p={x*d,y*d};
     for(int i=0;i<(int)SDL_arraysize(instances.bounds);i++)
         if(SDL_PointInRectFloat(&p,&instances.bounds[i])) return i;
     return -1;
 }
 
-bool instance_event(const SDL_Event *e)
+static bool instance_event(const SDL_Event *e)
 {
     if((*instances.filter || instances.tab!=INST_REDACTED) && library_event(e)) return true;
     if(e->type==SDL_EVENT_WINDOW_FOCUS_LOST) blur_instances();
@@ -65,7 +45,7 @@ bool instance_event(const SDL_Event *e)
         int id=instance_hit(e->button.x,e->button.y);
         if(e->type==SDL_EVENT_MOUSE_BUTTON_DOWN) {
             if(id!=INST_SEARCH) blur_instances();
-            else if(!instances.typing) instances.typing=SDL_StartTextInput(window);
+            else if(!instances.typing) instances.typing=SDL_StartTextInput(instances.window);
             instances.down=id;
             return id>=0;
         }
@@ -77,10 +57,9 @@ bool instance_event(const SDL_Event *e)
             if(id<INST_SEARCH) {
                 instances.tab=id;
                 instances.filter[0]=0;
-                instances.dirty=true;
                 library.first=0;
             }
-            if(id>=INST_CARD && !*activity) select_version(id-INST_CARD);
+            if(id>=INST_CARD && can_select_version()) select_version(id-INST_CARD);
         }
         return true;
     }
@@ -102,83 +81,144 @@ bool instance_event(const SDL_Event *e)
         SDL_free(clipboard);
         instances.filter[n]=0;
         library.first=0;
-        instances.dirty=true;
         return true;
     }
     if(e->type!=SDL_EVENT_KEY_DOWN) return false;
     if(e->key.key==SDLK_ESCAPE || e->key.key==SDLK_DELETE) {
         instances.filter[0]=0;
-        instances.dirty=true;
         library.first=0;
         blur_instances();
     } else if(e->key.key==SDLK_BACKSPACE && n) {
         do { n--; } while(n && (instances.filter[n]&0xc0)==0x80);
         instances.filter[n]=0;
         library.first=0;
-        instances.dirty=true;
     } else if(e->key.key==SDLK_RETURN) blur_instances();
     return true;
 }
 
-static void instance_box(SDL_Renderer *r,SDL_FRect b,float edge,bool active,bool hot)
-{
-    block(r,b.x,b.y+edge*2,b.w,b.h,0x08070d,170);
-    block(r,b.x,b.y,b.w,b.h,active?0xff4550:hot?0xe4d7df:0x867780,active?255:190);
-    block(r,b.x+edge,b.y+edge,b.w-2*edge,b.h-2*edge,active?0x381622:hot?0x302432:0x15121c,255);
+static SDL_FRect screen_bounds(SDL_FRect b) {
+    return (SDL_FRect){b.x*pixel_scale,b.y*pixel_scale,b.w*pixel_scale,b.h*pixel_scale};
 }
-
-void draw_instances(SDL_Renderer *r,SDL_Texture *logo,int width,int y,float u)
-{
-    float left=SDL_roundf(40*u),right=width-left,edge=SDL_max(1.f,SDL_roundf(1.5f*u));
-    SDL_FRect *boxes=instances.bounds;
+static bool version_hot(SDL_FRect b) {
+    return SDL_GetMouseFocus()==instances.window && SDL_PointInRectFloat(&(SDL_FPoint){mousex,mousey},&b);
+}
+static void selected_mark(float x,float y) {
+    box(x-12,y-12,24,24,accent);
+    mark(IC_CHECK,x-8,y,16,0x100e17);
+}
+static void version_card(SDL_FRect b,int i) {
+    bool active=!*prefs.instance_id && prefs.version_index==i;
+    bool hot=version_hot(b);
+    instances.bounds[INST_CARD+i]=screen_bounds(b);
+    box(b.x,b.y+snap(4),b.w,b.h,0x100e18);
+    instance_panel(b,active?accent:hot?0xaaa7bc:0x575361,hot?0x282532:0x191822,active);
+    SDL_FRect icon=aligned((SDL_FRect){b.x+22,b.y+43,52,52});
+    SDL_RenderTexture(canvas,logo,NULL,&icon);
+    instance_text(versions[i],b.x+88,b.y+58,30,ink,152,TEXT_LEFT);
+    instance_text("Redacted Client",b.x+89,b.y+88,15,0xcac6d5,175,TEXT_LEFT);
+    if(active) selected_mark(b.x+b.w-27,b.y+27);
+}
+static void local_card(SDL_FRect b,const LocalInstance *entry,bool builtin,bool active) {
+    bool hot=version_hot(b);
+    instance_panel(b,active?accent:hot?0x928ba2:0x514c5d,hot?0x292734:0x191822,active);
+    float cy=b.y+b.h/2;
+    SDL_FRect icon=aligned((SDL_FRect){b.x+17,cy-20,40,40});
+    if(builtin) SDL_RenderTexture(canvas,logo,NULL,&icon);
+    else {
+        box(b.x+15,cy-22,44,44,entry->pack?0x352d4e:0x203841);
+        mark(entry->pack?IC_LAYERS:IC_CUBE,b.x+25,cy,24,entry->pack?0xc2a8ff:0x86d9dc);
+    }
+    instance_text(entry->name,b.x+74,cy-12,18,ink,b.w-(active?127:91),TEXT_LEFT);
+    instance_text(entry->description,b.x+74,cy+13,15,0xc3becf,b.w-91,TEXT_LEFT);
+    if(active) selected_mark(b.x+b.w-27,cy-11);
+}
+static void draw_library(float x,float y,float width) {
+    local_instance_count();
+    SDL_zero(library.bounds);
+    library.more=false;
+    int matched=0;
+    int builtins=(int)SDL_arraysize(versions);
+    float card_w=(width-32)/3;
+    for(int i=*instances.filter?-builtins:0;i<library.count;i++) {
+        LocalInstance builtin={0};
+        LocalInstance *entry=&builtin;
+        int version=i+builtins;
+        if(i<0) {
+            SDL_snprintf(builtin.name,sizeof builtin.name,"Redacted Client %s",versions[version]);
+            SDL_strlcpy(builtin.description,"Redacted",sizeof builtin.description);
+        } else entry=&library.entries[i];
+        if(*instances.filter) {
+            if(!SDL_strcasestr(entry->name,instances.filter) && !SDL_strcasestr(entry->description,instances.filter)) continue;
+        } else if(entry->pack!=(instances.tab==INST_MODPACK)) continue;
+        int k=matched++-library.first;
+        if(k<0) continue;
+        if(k>=LIBRARY_PAGE) { library.more=true; break; }
+        library.visible[k]=i<0?-version-1:i+1;
+        SDL_FRect b=aligned((SDL_FRect){x+(k%3)*(card_w+16),y+(k/3)*102,card_w,88});
+        library.bounds[k]=screen_bounds(b);
+        bool active=i<0?(!*prefs.instance_id && prefs.version_index==version):!strcmp(entry->dir,prefs.instance_id);
+        local_card(b,entry,i<0,active);
+    }
+    if(!matched) {
+        const char *empty=*instances.filter?"No matching instances":
+            instances.tab==INST_CUSTOM?"No custom instances yet":"No modpacks installed";
+        box(x,y,width,114,0x191822);
+        mark(*instances.filter?IC_SEARCH:instances.tab==INST_CUSTOM?IC_CUBE:IC_LAYERS,x+width/2-14,y+38,28,card_dim);
+        instance_text(empty,x,y+78,17,body,width,TEXT_CENTER);
+    } else {
+        if(library.more || library.first) instance_text("Scroll to browse",x+width-148,y+315,15,body,148,TEXT_CENTER);
+        if(!*instances.filter) instance_text("Right-click to manage",x,y+315,15,body,230,TEXT_LEFT);
+    }
+}
+static void draw_instances(SDL_Renderer *r,int width,int y,float scale) {
+    canvas=r;
+    instances.window=SDL_GetRenderWindow(r);
+    pixel_scale=scale;
+    SDL_SetRenderScale(canvas,scale,scale);
+    float w=width/scale,base=y/scale;
+    float content=snap(SDL_min(w-80,1180.f)),x=snap((w-content)/2),right=x+content;
+    SDL_GetMouseState(&mousex,&mousey);
+    float density=SDL_GetWindowPixelDensity(instances.window);
+    mousex*=density/scale;
+    mousey*=density/scale;
+    clipping=false;
+    accent=tint(0xff5665,prefs.accent);
     SDL_zero(instances.bounds);
-    boxes[INST_NEW]=(SDL_FRect){right-174*u,y+31*u,174*u,42*u};
-    boxes[INST_SEARCH]=(SDL_FRect){right-255*u,y+112*u,255*u,40*u};
-    float x=left;
+    SDL_SetRenderDrawColor(canvas,9,10,19,75);
+    SDL_RenderFillRect(canvas,&(SDL_FRect){0,base,w,570});
+    instance_text("Versions",x,base+53,36,ink,340,TEXT_LEFT);
+    SDL_FRect button=aligned((SDL_FRect){right-186,base+31,186,44});
+    instances.bounds[INST_NEW]=screen_bounds(button);
+    Uint32 fill=version_hot(button)?mix_rgb(accent,0xffffff,.22f):accent;
+    box(button.x,button.y+snap(3),button.w,button.h,0x130f18);
+    box(button.x,button.y,button.w,button.h,fill);
+    mark(IC_PLUS,button.x+19,base+53,21,0x120e18);
+    instance_text("New instance",button.x+47,base+53,17,0x120e18,137,TEXT_LEFT);
+    box(x,snap(base+94),content,1/pixel_scale,0x675966);
+    const char *tabs[]={"Redacted","Custom","Modpack"};
+    box(x,snap(base+114),snap(346),snap(46),0x16141e);
     for(int i=0;i<INST_SEARCH;i++) {
-        float w=instances.labels[i]->w*.5f*u;
-        boxes[i]=(SDL_FRect){x,y+110*u,w,46*u};
-        x+=w+36*u;
+        SDL_FRect b=aligned((SDL_FRect){x+5+112*i,base+119,112,36});
+        instances.bounds[i]=screen_bounds(b);
+        bool selected=i==instances.tab && !*instances.filter;
+        bool hot=version_hot(b);
+        if(selected || hot) box(b.x,b.y,b.w,b.h,selected?0x393545:0x272430);
+        if(selected) box(b.x+snap(16),b.y+b.h-2/pixel_scale,b.w-snap(32),2/pixel_scale,accent);
+        instance_text(tabs[i],b.x,base+137,17,selected||hot?ink:0xbcb8c6,b.w,TEXT_CENTER);
     }
-    x=left;
-    if(instances.tab==INST_REDACTED && !*instances.filter) for(int i=0;i<(int)SDL_arraysize(versions);i++) {
-        boxes[INST_CARD+i]=(SDL_FRect){x,y+194*u,220*u,84*u};
-        x+=238*u;
-    }
-    float mx,my;
-    SDL_GetMouseState(&mx,&my);
-    int hot=SDL_GetMouseFocus()==window?instance_hit(mx,my):-1;
-    block(r,left,y+94*u,right-left,edge,0xf2e5ed,110);
-    block(r,left,y+169*u,right-left,edge,0xf2e5ed,110);
-    SDL_FRect b=boxes[INST_NEW];
-    instance_box(r,b,edge,false,hot==INST_NEW);
-    centered(r,instances.labels[INST_NEW],b.x+b.w/2,b.y+b.h/2,.5f*u);
-    for(int i=0;i<INST_SEARCH;i++) {
-        b=boxes[i];
-        text_left(r,instances.labels[i],b.x,b.y+b.h/2,.5f*u,i!=instances.tab && i!=hot);
-        if(i==instances.tab && !*instances.filter) block(r,b.x,y+166*u,b.w,4*u,0xff3544,255);
-    }
-    b=boxes[INST_SEARCH];
-    instance_box(r,b,edge,instances.typing,hot==INST_SEARCH);
-    if(instances.dirty) {
-        SDL_DestroyTexture(instances.result);
-        instances.result=*instances.filter?label(r,instances.font,instances.filter):NULL;
-        instances.dirty=false;
-    }
-    SDL_Texture *text=instances.result?instances.result:instances.labels[INST_SEARCH];
-    float scale=SDL_min(.46f*u,(b.w-32*u)/text->w);
-    text_left(r,text,b.x+14*u,b.y+b.h/2,scale,!instances.result);
+    SDL_FRect search_box=aligned((SDL_FRect){right-307,base+115,307,44});
+    instances.bounds[INST_SEARCH]=screen_bounds(search_box);
+    instance_panel(search_box,instances.typing?accent:version_hot(search_box)?muted:0x575361,0x15141d,false);
+    mark(IC_SEARCH,right-291,base+137,19,card_dim);
+    float typed_width=instance_text(*instances.filter?instances.filter:"Search for instance",
+        right-261,base+137,17,*instances.filter?ink:card_dim,241,TEXT_TAIL);
+    if(!*instances.filter) typed_width=0;
     if(instances.typing && SDL_GetTicks()%1000<550)
-        block(r,b.x+12*u+(instances.result?text->w*scale+4*u:0),b.y+10*u,edge,20*u,0xffffff,255);
-    if(*instances.filter || instances.tab!=INST_REDACTED) draw_library(r,left,y,u,edge);
-    for(int i=0;i<(int)SDL_arraysize(versions);i++) {
-        b=boxes[INST_CARD+i];
-        if(!b.w) continue;
-        bool active=!*prefs.instance_id && i==prefs.version_index;
-        instance_box(r,b,edge,active,hot==INST_CARD+i);
-        if(active) block(r,b.x,b.y+b.h-4*u,b.w,4*u,0xff3544,255);
-        float cy=b.y+b.h/2;
-        SDL_RenderTexture(r,logo,NULL,&(SDL_FRect){b.x+24*u,cy-23*u,46*u,46*u});
-        text_left(r,numbers[i],b.x+88*u,cy,.7f*u,false);
+        box(snap(right-261+typed_width+2),snap(base+127),1/scale,snap(20),ink);
+    if(*instances.filter || instances.tab!=INST_REDACTED) draw_library(x,base+184,content);
+    else {
+        float card_w=(content-18)/2;
+        for(int i=0;i<2;i++) version_card(aligned((SDL_FRect){x+i*(card_w+18),base+184,card_w,138}),i);
     }
+    SDL_SetRenderScale(canvas,1,1);
 }

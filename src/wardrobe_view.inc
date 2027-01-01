@@ -1,24 +1,27 @@
-// Pixel icons and responsive layout share one set of scene coordinates for drawing and input.
-enum { STAR=CATEGORIES, MAGNIFY, PLUS, CHECK, TRASH, CROSS, UP, DOWN, DROP, FILLED };
-static const Uint16 icons[][12]={
-    {0x000,0x39c,0x666,0xc03,0x801,0xe07,0x204,0x204,0x204,0x204,0x3fc}, // shirt
-    {0x1f8,0x30c,0x204,0x204,0x204,0x406,0x402,0x402,0x803,0x871,0x78e}, // cape
-    {0x000,0x3fc,0x204,0x3fc,0x204,0x294,0x294,0x204,0x234,0x204,0x3fc},
-    {0x0f0,0x090,0x3fc,0x204,0x606,0x606,0x3fc,0x204,0x2f4,0x204,0x3fc},
-    {0,0,0,0x0f0,0xf9f,0x891,0x891,0xf9f,0x0f0},
-    {0,0x318,0x528,0x528,0x738,0x444,0x462,0x431,0x7ff,0x401,0x7ff},
-    {0,0x3f0,0x218,0x28c,0x206,0x303,0x181,0x0c2,0x064,0x038,0x010},
-    {0x060,0x090,0x090,0x108,0xf0f,0x402,0x204,0x108,0x264,0x294,0x30c},
-    {0,0x3c0,0x420,0x810,0x810,0x810,0x420,0x3e0,0x030,0x018,0x00c,0x006},
-    {0,0x060,0x060,0x060,0x060,0x7fe,0x7fe,0x060,0x060,0x060,0x060},
-    {0,0,0x003,0x006,0x00c,0xc18,0x630,0x360,0x1c0,0x080},
-    {0x0f0,0x090,0x7fe,0x204,0x294,0x294,0x294,0x294,0x294,0x204,0x204,0x3fc},
-    {0,0x402,0x204,0x108,0x090,0x060,0x060,0x090,0x108,0x204,0x402},
-    {0,0,0,0x060,0x0f0,0x198,0x30c,0x606,0x402},
-    {0,0,0,0x402,0x606,0x30c,0x198,0x0f0,0x060},
-    {0x060,0x060,0x060,0x060,0x666,0x36c,0x1f8,0x0f0,0x060,0x801,0x801,0xfff},
-    {0x060,0x0f0,0x0f0,0x1f8,0xfff,0x7fe,0x3fc,0x1f8,0x3fc,0x39c,0x30c}
+#include <SDL3_image/SDL_image.h>
+
+enum { STAR=CATEGORIES, MAGNIFY, PLUS, CHECK, TRASH, CROSS, UP, DOWN, DROP, FILLED, HANGER, ICON_COUNT };
+#define STAR_PATH "M12 2.5L15 9L22 9.8L16.8 14.6L18.2 21.5L12 18L5.8 21.5L7.2 14.6L2 9.8L9 9Z"
+static const char *const icon_paths[ICON_COUNT]={
+    [SKINS]="M8 3L2 6V12H6V21H18V12H22V6L16 3L14 6H10Z M6 12V9 M18 12V9",
+    [CAPES]="M5 3H19L21 21L15 19L9 21L3 19Z M5 7H19 M9 7L8 16 M15 7L16 15",
+    [HEAD]="M3 7L12 2L21 7V17L12 22L3 17Z M3 7L12 12L21 7 M12 12V22 M6 12V14 M9 14V16",
+    [BACK]="M9 5V2H15V5 M5 21V8L8 5H16L19 8V21Z M8 21V13H16V21 M8 9H16 M5 12H2V19H5 M19 12H22V19H19",
+    [WAIST]="M8 7H16V17H8Z M8 9H2V15H8 M16 9H22V15H16 M12 12H16",
+    [SHOES]="M3 4H11V10L15 14L21 15V20H3Z M3 17H21 M3 8H11 M10 13L12 11",
+    [NAMETAGS]="M2 3H12L22 13L13 22L2 11Z M6 7H8V9H6Z M11 10L16 15",
+    [STAR]=STAR_PATH, [FILLED]=STAR_PATH,
+    [MAGNIFY]="M17 10A7 7 0 1 1 3 10A7 7 0 1 1 17 10 M15 15L21 21",
+    [PLUS]="M3 12H21 M12 3V21",
+    [CHECK]="M3 12L9 18L21 5",
+    [TRASH]="M3 6H21 M9 6V3H15V6 M6 6V21H18V6 M10 10V17 M14 10V17",
+    [CROSS]="M5 5L19 19 M19 5L5 19",
+    [UP]="M4 16L12 8L20 16", [DOWN]="M4 8L12 16L20 8",
+    [DROP]="M12 3V16 M6 10L12 16L18 10 M3 15V21H21V15",
+    [HANGER]="M9 6A3 3 0 1 1 12 9V11 M12 11L2 17V19H22V17Z"
 };
+#undef STAR_PATH
+static SDL_Texture *glyphs[ICON_COUNT];
 
 typedef struct { char text[160]; int size; SDL_Texture *texture; } Label;
 static Label labels[64];
@@ -30,6 +33,10 @@ static const Uint32 white=0xf5f3f6,sub=0xaba9b6,line=0x37343f,dim=0x706d7b;
 
 static void release_ui(void)
 {
+    for(int i=0;i<ICON_COUNT;i++) {
+        SDL_DestroyTexture(glyphs[i]);
+        glyphs[i]=NULL;
+    }
     for(int i=0;i<SDL_arraysize(labels);i++) {
         SDL_DestroyTexture(labels[i].texture);
         SDL_zero(labels[i]);
@@ -81,27 +88,33 @@ static void rect(float x,float y,float w,float h,Uint32 color,Uint8 alpha)
     SDL_RenderFillRect(renderer,&d);
 }
 
-// Two stepped corners echo the Play control, without allocating per-widget masks.
 static void box(float x,float y,float w,float h,Uint32 color)
 {
-    rect(x+3,y,w-6,2,color,255);
-    rect(x,y+2,w,h-4,color,255);
-    rect(x+3,y+h-2,w-6,2,color,255);
+    rect(x,y,w,h,color,255);
 }
 
 static void icon(int id,float cx,float cy,float size,Uint32 color)
 {
-    float d=SDL_max(1.f/scale,size/12);
-    float x=cx-d*6,y=cy-d*6;
-    for(int j=0;j<12;j++) {
-        int bits=icons[id][j];
-        for(int i=0;i<12;) {
-            if(!(bits&(0x800>>i))) { i++; continue; }
-            int start=i++;
-            while(i<12 && (bits&(0x800>>i))) i++;
-            rect(x+start*d,y+j*d,d*(i-start),d,color,255);
-        }
+    if(!glyphs[id]) {
+        char svg[512];
+        SDL_snprintf(svg,sizeof svg,
+            "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'>"
+            "<path fill='%s' stroke='white' stroke-width='1.8' stroke-linecap='square' d='%s'/></svg>",
+            id==FILLED?"white":"none",icon_paths[id]);
+        SDL_IOStream *io=SDL_IOFromConstMem(svg,SDL_strlen(svg));
+        if(!io) return;
+        SDL_Surface *surface=IMG_LoadSizedSVG_IO(io,72,72);
+        SDL_CloseIO(io);
+        if(!surface) return;
+        glyphs[id]=SDL_CreateTextureFromSurface(renderer,surface);
+        SDL_DestroySurface(surface);
+        if(!glyphs[id]) return;
+        SDL_SetTextureScaleMode(glyphs[id],SDL_SCALEMODE_LINEAR);
     }
+    float side=SDL_roundf(size*scale);
+    SDL_FRect dst={SDL_roundf(cx*scale-side/2),SDL_roundf(cy*scale-side/2),side,side};
+    SDL_SetTextureColorMod(glyphs[id],color>>16,color>>8,color);
+    SDL_RenderTexture(renderer,glyphs[id],NULL,&dst);
 }
 
 static bool control(int action,float x,float y,float width,float height)
@@ -342,7 +355,8 @@ void draw_wardrobe(SDL_Renderer *r,int w,int h,float center,bool busy)
     contrast=(accent>>16)*24+((accent>>8)&255)*66+(accent&255)*10>15300?0x110e15:white;
     rect(left,0,span,height,0x101017,247);
     rect(left,0,1,height,line,255);
-    text("Wardrobe",x,34,inner-154,26,white,false);
+    icon(HANGER,x+14,34,28,soft);
+    text("Wardrobe",x+37,34,inner-191,26,white,false);
     if(category==SKINS) button(IMPORT,"Import PNG",PLUS,x+inner-141,15,141,38,true);
     rect(x,114,inner,1,line,255);
     float slot=inner/CATEGORIES;

@@ -103,8 +103,8 @@ void poll_game(SDL_Window *window) {
     child=0;
     restore_gpu();
     if(*post_command) {
-        SDL_Process *p=run_hook(post_command);
-        if(p) SDL_DestroyProcess(p);
+        HookProcess *p=run_hook(post_command);
+        if(p) release_hook(p);
         post_command[0]=0;
     }
     if(code) {

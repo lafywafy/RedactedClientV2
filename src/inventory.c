@@ -16,7 +16,7 @@ static SDL_Thread *thread;
 static SDL_AtomicInt finished;
 static int category;
 
-static bool ordinary(const char *path) {
+bool ordinary(const char *path) {
 #ifdef _WIN32
     wchar_t file[2048];
     if(!MultiByteToWideChar(CP_UTF8,0,path,-1,file,2048)) return false;

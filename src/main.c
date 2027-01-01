@@ -117,7 +117,6 @@ int main(int argc,char **argv)
         launcher_icon=icon;
     }
     load_settings(window);
-    init_catalog_key();
     restore_instance();
     if(!preview) {
         enable_server_icons();

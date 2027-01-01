@@ -23,18 +23,46 @@ static bool split_args(char *text,const char **out,int *count,int limit) {
     return true;
 }
 static char post_command[1024];
-SDL_Process *run_hook(const char *command) {
 #ifdef _WIN32
-    char path[1024];
-    UINT len=GetSystemDirectoryA(path,sizeof path);
-    if(!len || len>=sizeof path-10) return NULL;
-    SDL_strlcat(path,"\\cmd.exe",sizeof path);
-    const char *args[]={path,"/d","/s","/c",command,NULL};
-#else
-    const char *args[]={"/bin/sh","-c",command,NULL};
-#endif
-    return SDL_CreateProcess(args,false);
+// cmd.exe parses the command after /c as shell syntax. Passing it as an
+// escaped argv element adds a second layer of quotes and breaks redirection.
+HookProcess *run_hook(const char *command) {
+    wchar_t path[1024],line[4096];
+    UINT len=GetSystemDirectoryW(path,SDL_arraysize(path));
+    if(!len || len>=SDL_arraysize(path)-10) return NULL;
+    wcscat(path,L"\\cmd.exe");
+    int prefix=swprintf(line,SDL_arraysize(line),L"\"%ls\" /d /s /c \"",path);
+    if(prefix<0) return NULL;
+    int count=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,command,-1,
+                                  line+prefix,SDL_arraysize(line)-prefix-1);
+    if(!count) return NULL;
+    line[prefix+count-1]=L'"';
+    line[prefix+count]=0;
+    STARTUPINFOW startup={.cb=sizeof startup};
+    PROCESS_INFORMATION process={0};
+    if(!CreateProcessW(path,line,NULL,NULL,FALSE,CREATE_NO_WINDOW,NULL,NULL,&startup,&process))
+        return NULL;
+    CloseHandle(process.hThread);
+    return (HookProcess *)process.hProcess;
 }
+bool poll_hook(HookProcess *process,int *code) {
+    DWORD result=WaitForSingleObject((HANDLE)process,0);
+    if(result==WAIT_TIMEOUT) return false;
+    DWORD status;
+    *code=result==WAIT_OBJECT_0 && GetExitCodeProcess((HANDLE)process,&status)?(int)status:1;
+    return true;
+}
+void release_hook(HookProcess *process) { CloseHandle((HANDLE)process); }
+#else
+HookProcess *run_hook(const char *command) {
+    const char *args[]={"/bin/sh","-c",command,NULL};
+    return (HookProcess *)SDL_CreateProcess(args,false);
+}
+bool poll_hook(HookProcess *process,int *code) {
+    return SDL_WaitProcess((SDL_Process *)process,false,code);
+}
+void release_hook(HookProcess *process) { SDL_DestroyProcess((SDL_Process *)process); }
+#endif
 
 #ifdef _WIN32
 static wchar_t gpu_path[1100],original[2048],applied[2100];

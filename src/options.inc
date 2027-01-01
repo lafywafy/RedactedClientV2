@@ -29,14 +29,12 @@ static struct { int action; SDL_FRect rect; } targets[320];
 static Uint32 folder_event;
 static bool clipping;
 #include "settings_icons.inc"
-typedef struct { char *key; int size; SDL_Texture *texture; } Glyph;
+typedef struct { char *key; int size,weight; SDL_Texture *texture; } Glyph;
 static Glyph cache[180];
 static int cache_index;
 static TTF_Font *fonts[3];
 
-static void clear_masks(void);
 static void clear_labels(void) {
-    clear_masks();
     for(int i=0;i<180;i++) {
         SDL_DestroyTexture(cache[i].texture);
         SDL_free(cache[i].key);
@@ -49,7 +47,6 @@ static void shutdown_options(void) {
     stop_scan();
     clear_labels();
     for(int i=0;i<parked_count;i++) auth_clear(&parked[i]);
-    if(before) SDL_DestroyProcess(before);
 }
 static void remove_user(int i) {
     auth_clear(&parked[i]);

@@ -11,6 +11,22 @@ static const char *required_game(cJSON *entry) {
 static cJSON *index_for(Context *c,const char *uid) {
     return api(c,META_ROOT "/%s/index.json",uid);
 }
+// Loader builds can target older game releases. Compare dotted numeric parts
+// directly so 1.21.10 precedes 1.21.9, regardless of build publication order.
+static int SDLCALL newest_game_first(const void *lhs,const void *rhs) {
+    const char *a=((const Project *)lhs)->game,*b=((const Project *)rhs)->game;
+    while(*a && *b) {
+        size_t na=strcspn(a,"."),nb=strcspn(b,".");
+        if(na!=nb) return na>nb?-1:1;
+        int order=strncmp(b,a,na);
+        if(order) return order;
+        a+=na;
+        b+=nb;
+        if(*a) a++;
+        if(*b) b++;
+    }
+    return (*b!=0)-(*a!=0);
+}
 static bool list_games(Context *c) {
     CatalogJob *j=c->job;
     int loader=j->plan.loader;
@@ -28,6 +44,7 @@ static bool list_games(Context *c) {
         }
     }
     cJSON_Delete(index);
+    SDL_qsort(j->results,j->count,sizeof j->results[0],newest_game_first);
     return j->count>0 || fail(c,"No supported releases found. Try again.");
 }
 

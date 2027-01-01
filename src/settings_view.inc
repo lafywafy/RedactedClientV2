@@ -5,57 +5,14 @@ static const Uint32 border=0x37373c,raised=0x303034;
 static float rail_w,base_y,row_h;
 static bool compact,short_window;
 
-// Use a single alpha mask per box size. Independently scaled slices can
-// leave one-pixel seams in the software renderer at fractional DPI.
-typedef struct { int w,h,r; SDL_Texture *texture; } Mask;
-static Mask masks[48];
-static unsigned mask_index;
-static void clear_masks(void) {
-    for(int i=0;i<SDL_arraysize(masks);i++) {
-        SDL_DestroyTexture(masks[i].texture);
-        SDL_zero(masks[i]);
-    }
-}
-static SDL_Texture *rounded_mask(int w,int h,int radius) {
-    for(int i=0;i<SDL_arraysize(masks);i++) {
-        Mask *m=&masks[i];
-        if(m->w==w && m->h==h && m->r==radius) return m->texture;
-    }
-    SDL_Surface *s=SDL_CreateSurface(w,h,SDL_PIXELFORMAT_RGBA32);
-    if(!s) return NULL;
-    SDL_FillSurfaceRect(s,NULL,0xffffffff);
-    for(int j=0;j<radius;j++) for(int i=0;i<radius;i++) {
-        float a=radius-i-.5f,b=radius-j-.5f;
-        Uint8 alpha=(Uint8)(SDL_clamp(radius+.5f-SDL_sqrtf(a*a+b*b),0.f,1.f)*255);
-        SDL_WriteSurfacePixel(s,i,j,255,255,255,alpha);
-        SDL_WriteSurfacePixel(s,w-1-i,j,255,255,255,alpha);
-        SDL_WriteSurfacePixel(s,i,h-1-j,255,255,255,alpha);
-        SDL_WriteSurfacePixel(s,w-1-i,h-1-j,255,255,255,alpha);
-    }
-    Mask *m=&masks[mask_index++%SDL_arraysize(masks)];
-    SDL_DestroyTexture(m->texture);
-    *m=(Mask){w,h,radius,SDL_CreateTextureFromSurface(canvas,s)};
-    SDL_DestroySurface(s);
-    return m->texture;
-}
 static float pixel_scale;
-static void box(float x,float y,float w,float h,float radius,Uint32 c) {
+static void box(float x,float y,float w,float h,Uint32 c) {
     if(w<=0 || h<=0 || (clipping && (y+h<=top || y>=bottom))) return;
     SDL_FRect b={x,y,w,h};
-    if(radius>0) {
-        int pw=(int)SDL_roundf(w*pixel_scale),ph=(int)SDL_roundf(h*pixel_scale);
-        int d=SDL_min((int)SDL_roundf(radius*pixel_scale),SDL_min(pw,ph)/2);
-        SDL_Texture *mask=d?rounded_mask(pw,ph,d):NULL;
-        if(mask) {
-            SDL_SetTextureColorMod(mask,c>>16,c>>8,c);
-            SDL_RenderTexture(canvas,mask,NULL,&b);
-            return;
-        }
-    }
     SDL_SetRenderDrawColor(canvas,c>>16,c>>8,c,255);
     SDL_RenderFillRect(canvas,&b);
 }
-static void divider(float y) { box(left,y,span,1,0,rule); }
+static void divider(float y) { box(left,y,span,1,rule); }
 static bool hitbox(int id,float x,float y,float w,float h) {
     if(clipping) {
         h=SDL_min(y+h,bottom)-SDL_max(y,top);
@@ -66,25 +23,27 @@ static bool hitbox(int id,float x,float y,float w,float h) {
     targets[nhits++].rect=(SDL_FRect){x,y,w,h};
     return mousex>=x && mousex<x+w && mousey>=y && mousey<y+h;
 }
-static SDL_Texture *label_tex(const char *s,int size) {
+static SDL_Texture *raster_text(const char *s,int size,int weight) {
     if(!s || !*s) return NULL;
-    for(int i=0;i<180;i++) if(cache[i].key && cache[i].size==size && !SDL_strcmp(cache[i].key,s)) return cache[i].texture;
-    int weight=size>=20?2:size==13?0:1;
+    for(int i=0;i<180;i++) if(cache[i].key && cache[i].size==size && cache[i].weight==weight && !SDL_strcmp(cache[i].key,s)) return cache[i].texture;
     if(!fonts[weight]) {
         char file[1200];
         SDL_snprintf(file,sizeof file,"%sassets/Inter-%s.ttf",SDL_GetBasePath(),weight==2?"SemiBold":weight==1?"Medium":"Regular");
-        fonts[weight]=TTF_OpenFont(file,2*size);
+        fonts[weight]=TTF_OpenFont(file,size);
     }
     TTF_Font *f=fonts[weight];
     if(!f) return NULL;
-    TTF_SetFontSize(f,2*size);
+    TTF_SetFontSize(f,size);
     SDL_Surface *surface=TTF_RenderText_Blended(f,s,0,(SDL_Color){255,255,255,255});
     if(!surface) return NULL;
     Glyph *g=&cache[cache_index++%180];
     SDL_DestroyTexture(g->texture); SDL_free(g->key);
-    *g=(Glyph){SDL_strdup(s),size,SDL_CreateTextureFromSurface(canvas,surface)};
+    *g=(Glyph){SDL_strdup(s),size,weight,SDL_CreateTextureFromSurface(canvas,surface)};
     SDL_DestroySurface(surface);
     return g->texture;
+}
+static SDL_Texture *label_tex(const char *s,int size) {
+    return raster_text(s,2*size,size>=20?2:size==13?0:1);
 }
 static void label(const char *s,float x,float cy,int size,Uint32 c,float maxw,bool center) {
     if(maxw<=0 || (clipping && (cy<top-size || cy>bottom+size))) return;
@@ -124,12 +83,12 @@ static void action(int id,SettingsIcon icon,const char *s,float x,float cy,float
     bool pressed_here=hot && id==down;
     Uint32 fg=id?ink:muted;
     if(style==PRIMARY && id) {
-        box(x,cy-h/2,w,h,7,pressed_here?0xc6c6ca:hot?0xffffff:0xe9e9eb);
+        box(x,cy-h/2,w,h,pressed_here?0xc6c6ca:hot?0xffffff:0xe9e9eb);
         fg=0x151517;
     } else if(style==OUTLINE) {
-        box(x,cy-h/2,w,h,7,hot?0x525258:border);
-        box(x+1,cy-h/2+1,w-2,h-2,6,pressed_here?rail:hot?0x2a2a2f:panel);
-    } else if(hot) box(x,cy-h/2,w,h,6,pressed_here?raised:panel);
+        box(x,cy-h/2,w,h,hot?0x525258:border);
+        box(x+1,cy-h/2+1,w-2,h-2,pressed_here?rail:hot?0x2a2a2f:panel);
+    } else if(hot) box(x,cy-h/2,w,h,pressed_here?raised:panel);
     else if(id) fg=body;
     int size=compact?13:14;
     float label_w=text_width(s,size);
@@ -144,8 +103,8 @@ static void field(int id,const char *hint,float x,float cy,float w) {
     const char *s=lookup?search:draft.field[id-INPUT];
     float h=compact?30:35;
     bool hot=hitbox(id,x,cy-h/2,w,h);
-    box(x,cy-h/2,w,h,7,id==focus?accent:hot?0x505054:lookup?0x2a2a2e:border);
-    box(x+1,cy-h/2+1,w-2,h-2,6,id==focus && all_selected?0x39393f:lookup?0x19191c:rail);
+    box(x,cy-h/2,w,h,id==focus?accent:hot?0x505054:lookup?0x2a2a2e:border);
+    box(x+1,cy-h/2+1,w-2,h-2,id==focus && all_selected?0x39393f:lookup?0x19191c:rail);
     float start=x+11,end=x+w-11;
     if(lookup) {
         mark(IC_SEARCH,x+10,cy,16,sub);
@@ -159,16 +118,16 @@ static void field(int id,const char *hint,float x,float cy,float w) {
     int size=lookup?13:14;
     tail_label(*s?s:hint,start,cy,size,*s?ink:muted,end-start);
     if(id==focus && !all_selected && SDL_GetTicks()%1000<600)
-        box(start+SDL_min(end-start,text_width(s,size))+1,cy-8,1,16,0,ink);
+        box(start+SDL_min(end-start,text_width(s,size))+1,cy-8,1,16,ink);
 }
 static void segments(const int *ids,const char *const *items,int n,int selected,float cy,float w) {
     float x=left+span-w,h=compact?32:36;
-    box(x,cy-h/2,w,h,8,0x0d0d0f);
+    box(x,cy-h/2,w,h,0x0d0d0f);
     float cell=(w-6)/n;
     for(int i=0;i<n;i++) {
         float a=x+3+cell*i;
         bool hot=hitbox(ids[i],a,cy-h/2,cell,h);
-        if(i==selected || hot) box(a,cy-h/2+3,cell,h-6,5,i==selected?0x343438:panel);
+        if(i==selected || hot) box(a,cy-h/2+3,cell,h-6,i==selected?0x343438:panel);
         label(items[i],a,cy,13,i==selected?ink:hot?body:sub,cell,true);
     }
 }
@@ -190,9 +149,9 @@ static float toggle(float y,int id,SettingsIcon icon,const char *s,const char *d
     row(y,icon,s,desc,44);
     float cy=y+row_h/2,x=left+span-38;
     bool hot=hitbox(id,left,y,span,row_h);
-    box(x,cy-11,38,22,11,on?accent:hot?0x58585e:0x404046);
+    box(x,cy-11,38,22,on?accent:hot?0x58585e:0x404046);
     bool light_track=on && ((accent>>8)&255)>160;
-    box(x+(on?19:3),cy-8,16,16,8,light_track?0x171719:hot?0xffffff:0xf4f4f6);
+    box(x+(on?19:3),cy-8,16,16,light_track?0x171719:hot?0xffffff:0xf4f4f6);
     return y+row_h;
 }
 static float textrow(float y,int id,const char *s,const char *desc,const char *hint) {
@@ -221,9 +180,9 @@ static float general_page(float y) {
     row(y,IC_VOLUME,"Forest ambience",compact?"Plays while focused.":"Plays while the launcher is focused.",volume_width+72);
     bool hot=hitbox(AMBIENCE,volume_start-10,cy-17,volume_width+20,34);
     float fill=volume_width*draft.ambience/100.f;
-    box(volume_start,cy-3,volume_width,6,3,raised);
-    box(volume_start,cy-3,fill,6,3,accent);
-    box(volume_start+fill-7,cy-7,14,14,7,hot || down==AMBIENCE?0xffffff:ink);
+    box(volume_start,cy-3,volume_width,6,raised);
+    box(volume_start,cy-3,fill,6,accent);
+    box(volume_start+fill-7,cy-7,14,14,hot || down==AMBIENCE?0xffffff:ink);
     char percent[8];
     SDL_snprintf(percent,sizeof percent,"%d%%",draft.ambience);
     right_label(percent,right,cy,14,body);
@@ -332,14 +291,14 @@ static float storage_page(float y) {
     label(task==STORAGE?"Measuring storage...":text,left,y+22,20,ink,span-120,false);
     action(task?0:RESCAN,IC_REFRESH,"Refresh",right-104,y+22,104,OUTLINE);
     y+=53;
-    box(left,y,span,9,3,rail);
+    box(left,y,span,9,rail);
     if(total) {
         Uint64 sum=0;
         float start=left;
         for(int i=0;i<5;i++) {
             sum+=inventory.bytes[i];
             float end=left+SDL_roundf(span*(double)sum/total);
-            if(end>start) box(start,y,end-start-(sum<total?2:0),9,2,shades[i]);
+            if(end>start) box(start,y,end-start-(sum<total?2:0),9,shades[i]);
             start=end;
         }
     }
@@ -347,7 +306,7 @@ static float storage_page(float y) {
     float item=compact?33:43;
     for(int i=0;i<5;i++,y+=item) {
         float cy=y+item/2;
-        box(left,cy-4,9,9,2,shades[i]);
+        box(left,cy-4,9,9,shades[i]);
         label(groups[i],left+23,cy,14,body,span-140,false);
         format_bytes(size,inventory.bytes[i]);
         right_label(size,right,cy,14,ink);
@@ -363,15 +322,15 @@ static void mini_home(SDL_Texture *trees,float x,float y,float w,float h,int the
     float pitch=w/32;
     for(int i=0;i<32;i++) {
         int red=36+166*SDL_max(0.f,1.f-SDL_fabsf(i-22)/13.f);
-        box(x+i*pitch,y,i==31?pitch:pitch+1,h,0,tint((red<<16)|((red/5)<<8)|(red/5+5),theme));
+        box(x+i*pitch,y,i==31?pitch:pitch+1,h,tint((red<<16)|((red/5)<<8)|(red/5+5),theme));
     }
-    box(x+w*.69f,y+h*.15f,h*.08f,h*.08f,0,tint(0xffeee2,theme));
+    box(x+w*.69f,y+h*.15f,h*.08f,h*.08f,tint(0xffeee2,theme));
     SDL_FRect dst={x,y,w,h};
     if(trees) SDL_RenderTexture(canvas,trees,NULL,&dst);
-    box(x,y,w,12,0,0x151519);
+    box(x,y,w,12,0x151519);
     SDL_RenderTexture(canvas,logo,NULL,&(SDL_FRect){x+4,y+1,10,10});
-    for(int i=-1;i<=1;i++) box(x+w/2+i*21-7,y+5,14,2,0,i?sub:ink);
-    box(x+w/2-6,y+9,12,1,0,tint(0xff353d,theme));
+    for(int i=-1;i<=1;i++) box(x+w/2+i*21-7,y+5,14,2,i?sub:ink);
+    box(x+w/2-6,y+9,12,1,tint(0xff353d,theme));
     draw_clearing(canvas,dst,w*.5f,h*.73f,theme,0);
     SDL_Texture *tex=profile_skin?profile_skin:skin;
     float u=h*.016f;
@@ -381,8 +340,8 @@ static void mini_home(SDL_Texture *trees,float x,float y,float w,float h,int the
         SDL_FRect src={p[0],p[1],p[2],p[3]},out={x+w/2+p[4]*u,y+h*.22f+p[5]*u,p[2]*u,p[3]*u};
         SDL_RenderTexture(canvas,tex,&src,&out);
     }
-    box(x+w*.35f,y+h*.81f,w*.3f,h*.12f,2,tint(0xf33744,theme));
-    box(x+w*.44f,y+h*.86f,w*.10f,2,0,0xffffff);
+    box(x+w*.35f,y+h*.81f,w*.3f,h*.12f,tint(0xf33744,theme));
+    box(x+w*.44f,y+h*.86f,w*.10f,2,0xffffff);
 }
 
 static float appearance_page(float y,SDL_Texture *trees) {
@@ -399,12 +358,12 @@ static float appearance_page(float y,SDL_Texture *trees) {
         bool active=i==draft.accent;
         Uint32 c=tint(0xff4c54,i);
         if(hot || active) {
-            box(x-4,yy-4,w+8,h+8,6,active?c:muted);
-            box(x-2,yy-2,w+4,h+4,4,paper);
+            box(x-4,yy-4,w+8,h+8,active?c:muted);
+            box(x-2,yy-2,w+4,h+4,paper);
         }
         mini_home(trees,x,yy,w,h,i);
         float cy=yy+h+(compact?18:22);
-        box(x,cy-5,10,10,5,c);
+        box(x,cy-5,10,10,c);
         label(themes[i],x+18,cy,14,hot || active?ink:body,w-36,false);
         if(active) mark(IC_CHECK,x+w-17,cy,17,c);
     }
@@ -503,8 +462,8 @@ static float history_page(float y) {
 
 static void sidebar(float height) {
     float gap=compact?12:16,inset=gap+11;
-    box(0,base_y,rail_w,height-base_y,0,rail);
-    box(rail_w-1,base_y,1,height-base_y,0,rule);
+    box(0,base_y,rail_w,height-base_y,rail);
+    box(rail_w-1,base_y,1,height-base_y,rule);
     label("Settings",inset,base_y+(short_window?28:compact?36:49),compact?20:22,ink,rail_w-2*inset,false);
     field(SEARCH,"Search",gap,base_y+(short_window?62:compact?73:93),rail_w-gap*2);
     float y=base_y+(short_window?87:compact?106:135);
@@ -512,12 +471,12 @@ static void sidebar(float height) {
     for(int i=0;i<7;i++) {
         if(i==MINECRAFT || i==HISTORY) {
             float pad=short_window?6:compact?10:14;
-            box(inset,y+pad,rail_w-2*inset,1,0,rule);
+            box(inset,y+pad,rail_w-2*inset,1,rule);
             y+=2*pad;
         }
         bool active=section==i && !*search;
         bool hot=hitbox(NAV+i,gap,y,rail_w-2*gap,item);
-        if(active || hot) box(gap,y+1,rail_w-gap*2,item-2,7,active?0x27272b:0x1c1c1f);
+        if(active || hot) box(gap,y+1,rail_w-gap*2,item-2,active?0x27272b:0x1c1c1f);
         mark((SettingsIcon)i,inset,y+item/2,20,active?accent:hot?ink:sub);
         label(sections[i],inset+32,y+item/2,compact?14:15,active || hot?ink:body,rail_w-inset-43,false);
         y+=item;
@@ -583,9 +542,9 @@ void draw_options(SDL_Renderer *r,SDL_Texture *trees,int width,int h,int bar,flo
     if(short_window && section==GENERAL) row_h=SDL_min(row_h,SDL_floorf((bottom-top-8)/5));
     nhits=0;
     accent=tint(0xff4851,draft.accent);
-    box(0,base_y,w,height-base_y+1,0,paper);
+    box(0,base_y,w,height-base_y+1,paper);
     sidebar(height);
-    box(0,base_y,w,1,0,rule);
+    box(0,base_y,w,1,rule);
     label(*search?"Search results":sections[section],left,base_y+(short_window?28:compact?36:49),compact?23:28,ink,span,false);
     SDL_Rect clip={0,(int)top,(int)w,(int)(bottom-top)};
     SDL_SetRenderClipRect(r,&clip);
@@ -610,7 +569,7 @@ void draw_options(SDL_Renderer *r,SDL_Texture *trees,int width,int h,int bar,flo
         thumb_h=SDL_max(24.f,track*track/(max_scroll+track));
         thumb_y=top+scroll*(track-thumb_h)/max_scroll;
         bool hot=hitbox(SCROLL_HANDLE,w-20,top,20,track) || down==SCROLL_HANDLE;
-        box(w-12,thumb_y,hot?6:4,thumb_h,3,hot?0x686871:0x3e3e44);
+        box(w-12,thumb_y,hot?6:4,thumb_h,hot?0x686871:0x3e3e44);
     }
     footer(height);
     SDL_SetRenderScale(r,1,1);

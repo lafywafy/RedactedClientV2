@@ -94,14 +94,25 @@ static bool loader_artifact(Setup *s,cJSON *lib,bool classpath) {
     if(!*url) {
         const char *base=str(lib,"url");
         if(!*base) base="https://libraries.minecraft.net/";
-        if(!fmt(source,"%s%s%s",base,base[strlen(base)-1]=='/'?"":"/",relative)) return false;
+        // Legacy Forge lists these Scala modules under a retired mirror alias.
+        // Preserve the local classpath and fetch both JAR and hash from Central.
+        if(!strcmp(base,"https://maven.minecraftforge.net/") &&
+           (!strcmp(name,"org.scala-lang:scala-parser-combinators_2.11:1.0.1") ||
+            !strcmp(name,"org.scala-lang:scala-xml_2.11:1.0.2"))) {
+            if(!fmt(source,"https://repo.maven.apache.org/maven2/org/scala-lang/modules/%s",
+                    relative+strlen("org/scala-lang/"))) return false;
+        } else if(!fmt(source,"%s%s%s",base,base[strlen(base)-1]=='/'?"":"/",relative)) return false;
         url=source;
     }
+    if(!*hash) hash=str(lib,"sha1");
     char *sidecar=NULL;
     if(!*hash) {
         if(!fmt(checksum,"%s.sha1",url)) return false;
         sidecar=metadata(s,checksum);
-        if(!sidecar) return false;
+        if(!sidecar) {
+            SDL_Log("Could not retrieve loader checksum for %s",name);
+            return false;
+        }
         sidecar[strcspn(sidecar," \t\r\n")]=0;
         hash=sidecar;
     }
@@ -117,10 +128,21 @@ static bool loader_artifact(Setup *s,cJSON *lib,bool classpath) {
 static bool load_component(Setup *s,const char *uid,const char *build,bool mappings) {
     char url[512];
     if(!*build || strlen(build)>90 || strspn(build,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+._-")!=strlen(build) ||
-        strstr(build,"..") || !fmt(url,"https://meta.prismlauncher.org/v1/%s/%s.json",uid,build)) return false;
-    cJSON *doc=remote_json(s,url);
+        strstr(build,"..")) return false;
     Installation *g=s->game;
-    bool ok=!strcmp(str(doc,"uid"),uid) && !strcmp(str(doc,"version"),build);
+    // Fabric's per-game profile includes intermediary only on releases that need it.
+    bool fabric=!strcmp(uid,"net.fabricmc.fabric-loader");
+    if(fabric) {
+        if(!fmt(url,"https://meta.fabricmc.net/v2/versions/loader/%s/%s/profile/json",g->version,build)) return false;
+    } else if(!fmt(url,"https://meta.prismlauncher.org/v1/%s/%s.json",uid,build)) return false;
+    cJSON *doc=remote_json(s,url);
+    bool ok;
+    if(fabric) {
+        char expected[160];
+        ok=fmt(expected,"fabric-loader-%s-%s",build,g->version) &&
+            !strcmp(str(doc,"id"),expected) && !strcmp(str(doc,"inheritsFrom"),g->version) &&
+            cJSON_GetArraySize(get(doc,"libraries"))>0;
+    } else ok=!strcmp(str(doc,"uid"),uid) && !strcmp(str(doc,"version"),build);
     if(ok && !mappings) {
         const char *main=str(doc,"mainClass");
         ok=*main && fmt(g->main_class,"%s",main);
@@ -145,6 +167,23 @@ static bool load_component(Setup *s,const char *uid,const char *build,bool mappi
     cJSON_Delete(doc);
     return ok;
 }
+// Quilt publishes mapping requirements separately from the loader libraries.
+// The component endpoint also covers pairs without a generated profile.json.
+static bool quilt_mappings(Setup *s,const char *build) {
+    char url[512],loader[160],mapping[128];
+    const char *game=s->game->version;
+    if(!fmt(url,"https://meta.quiltmc.org/v3/versions/loader/%s/%s",game,build) ||
+       !fmt(loader,"org.quiltmc:quilt-loader:%s",build) ||
+       !fmt(mapping,"net.fabricmc:intermediary:%s",game)) return false;
+    cJSON *doc=remote_json(s,url);
+    cJSON *intermediary=get(doc,"intermediary");
+    bool required=intermediary!=NULL;
+    bool ok=!strcmp(str(get(doc,"loader"),"maven"),loader) &&
+        !strcmp(str(get(get(doc,"launcherMeta"),"mainClass"),"client"),s->game->main_class) &&
+        (!required || !strcmp(str(intermediary,"maven"),mapping));
+    cJSON_Delete(doc);
+    return ok && (!required || load_component(s,"net.fabricmc.intermediary",game,true));
+}
 static bool prepare_loader(Setup *s) {
     Installation *g=s->game;
     char path[1200];
@@ -153,14 +192,14 @@ static bool prepare_loader(Setup *s) {
     cJSON *profile=read_json(path);
     const char *loader=str(profile,"loader");
     const char *uid=NULL;
-    bool mappings=false;
-    if(!strcmp(loader,"Fabric")) { uid="net.fabricmc.fabric-loader"; mappings=true; }
-    if(!strcmp(loader,"Quilt")) { uid="org.quiltmc.quilt-loader"; mappings=true; }
+    const char *build=str(profile,"build");
+    bool quilt=!strcmp(loader,"Quilt");
+    if(!strcmp(loader,"Fabric")) uid="net.fabricmc.fabric-loader";
+    if(quilt) uid="org.quiltmc.quilt-loader";
     if(!strcmp(loader,"Forge")) uid="net.minecraftforge";
     if(!strcmp(loader,"NeoForge")) uid="net.neoforged";
     bool ok=uid && !strcmp(str(profile,"minecraft"),g->version) &&
-        load_component(s,uid,str(profile,"build"),false) &&
-        (!mappings || load_component(s,"net.fabricmc.intermediary",g->version,true));
+        load_component(s,uid,build,false) && (!quilt || quilt_mappings(s,build));
     cJSON_Delete(profile);
     return ok;
 }

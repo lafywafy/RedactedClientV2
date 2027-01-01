@@ -3,13 +3,17 @@
 static Installation installation;
 static SDL_Thread *installer;
 static bool pending_play;
-static SDL_Process *before;
+static HookProcess *before;
 static bool hook_started;
 static bool exit_after_game;
 static char owner[33];
 
 static void shutdown_install(void)
 {
+    if(before) {
+        release_hook(before);
+        before=NULL;
+    }
     if(installer) {
         SDL_SetAtomicInt(&installation.cancel,1);
         SDL_WaitThread(installer,NULL);
@@ -100,11 +104,12 @@ static bool update_launch(SDL_Window *w)
     }
     if(before) {
         int code=0;
-        if(!cancel && !SDL_WaitProcess(before,false,&code)) {
+        if(!cancel && !poll_hook(before,&code)) {
             play_status("Pre-launch...",-1,true);
             return false;
         }
-        SDL_DestroyProcess(before); before=NULL;
+        release_hook(before);
+        before=NULL;
         if(code) installation.error="The pre-launch command failed.";
     }
     SDL_WaitThread(installer,NULL);

@@ -10,6 +10,8 @@ static SDL_EnumerationResult SDLCALL discard_entry(void *unused,const char *dir,
     return SDL_ENUM_CONTINUE;
 }
 
+#include "manage_files.inc"
+
 static bool save_profile(Context *c) {
     CatalogJob *j=c->job;
     InstancePlan *p=&j->plan;
@@ -29,7 +31,7 @@ static bool save_profile(Context *c) {
     cJSON_AddStringToObject(profile,"build",j->build);
     cJSON_AddBoolToObject(profile,"pack",p->pack);
     if(p->pack) {
-        cJSON_AddStringToObject(profile,"source",p->curse?"CurseForge":"Modrinth");
+        cJSON_AddStringToObject(profile,"source","Modrinth");
         cJSON_AddStringToObject(profile,"project",p->release.id);
         cJSON_AddStringToObject(profile,"release",p->release.file);
     }
@@ -59,7 +61,7 @@ static bool create_instance(Context *c,Graph *graph) {
     if(SDL_GetPathInfo(c->stage,&info) || SDL_GetPathInfo(j->folder,&info) || !SDL_CreateDirectory(c->stage))
         return fail(c,"Cannot create an isolated game folder.");
     if(!SDL_CreateDirectory(mods)) fail(c,"Could not create the mods folder.");
-    else if(p->pack?install_pack(c,graph):loader_profile(c,"") && resolve(c,graph,true)) {
+    else if(p->pack?install_pack(c):loader_profile(c,"") && resolve(c,graph,true)) {
         if(!save_profile(c)) fail(c,"Could not save the instance profile.");
         else {
             // A Windows virus scanner can briefly hold a new JAR open.
@@ -79,21 +81,31 @@ int SDLCALL run_catalog(void *data) {
     CatalogJob *j=data;
     Context c={.job=j,.curl=curl_easy_init()};
     bool ok=false;
-    if(c.curl && j->plan.loader>=0 && j->plan.loader<LOADER_COUNT) {
+    if(j->action==DELETE_PROFILE) ok=delete_profile(&c);
+    else if(c.curl && j->plan.loader>=0 && j->plan.loader<LOADER_COUNT) {
         switch(j->action) {
         case LIST_GAMES: ok=list_games(&c); break;
         case FIND_PROJECTS: ok=search_projects(&c); break;
         case LIST_RELEASES: ok=pack_versions(&c); break;
+        case ADD_MODS:
         case CHECK_MODS:
         case INSTALL_INSTANCE: {
+            if(j->action==INSTALL_INSTANCE && j->plan.pack) {
+                ok=create_instance(&c,NULL);
+                break;
+            }
             Graph *g=SDL_calloc(1,sizeof *g);
-            if(g) ok=j->action==CHECK_MODS?resolve(&c,g,false):create_instance(&c,g);
+            if(g) {
+                if(j->action==ADD_MODS) ok=add_mods(&c,g);
+                else if(j->action==CHECK_MODS) ok=resolve(&c,g,false);
+                else ok=create_instance(&c,g);
+            }
             SDL_free(g);
             break;
         }
         }
-        curl_easy_cleanup(c.curl);
     }
+    curl_easy_cleanup(c.curl);
     if(!ok) fail(&c,"Could not complete the request. Please retry.");
     SDL_SetAtomicInt(&j->done,1);
     return ok?0:1;
